@@ -1,0 +1,80 @@
+---
+title: "Migrate from sperrorest 3.x"
+output:
+  rmarkdown::html_vignette:
+    css: sperrorest-vignette.css
+    includes:
+      in_header: code-copy.html
+      before_body: branding-logo.html
+bibliography: Biblio.bib
+csl: apa.csl
+link-citations: true
+vignette: >
+  %\VignetteIndexEntry{Migrate from sperrorest 3.x}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+Existing legacy calls to `sperrorest()` still use their original engine.
+Use `sperrorest_legacy()` to select it explicitly. New code can call
+`run_validation()` directly. The `sperrorest()` convenience entry point
+dispatches to the modern runner only with exact modern argument names
+such as `design` and `models`. Legacy and modern arguments belong to their
+respective interfaces.
+
+The original spatial cross-validation and bootstrap interfaces are
+described by @Brenning2012. When translating a workflow, first hold the
+validation population and error definition fixed.
+
+The most important conceptual difference is the separation of model execution from assessment. In the modern interface you can retain the out-of-fold predictions, inspect their membership and later change the performance measure or assessment weights. A migration is therefore an opportunity to make the intended assessment population explicit, not simply to rename arguments.
+
+## Translate a small workflow
+
+Move `smp_fun` and `smp_args` to `validation_design()`, or supply explicit
+ordered train and test partitions. Move formula, fitting and prediction
+callbacks and their arguments to `model_spec()`. Keep fitted preprocessing,
+feature selection and tuning within the outer training sample. For
+custom train and test preparation, consult `?model_spec` before translating
+callbacks that alter the prediction population.
+
+```{r matched-folds, message=FALSE}
+library(sperrorest)
+d <- data.frame(x = 1:8, y = 0, z = (1:8)^2)
+partitions <- list(list(list(train = 1:4, test = 5:8), list(train = 5:8, test = 1:4)))
+fixed_splits <- function(data, coords) partitions
+legacy <- sperrorest_legacy(z ~ x, d, model_fun = stats::lm, smp_fun = fixed_splits,
+  mode_rep = "loop", mode_fold = "loop", progress = FALSE)
+design <- validation_design(d, c("x", "y"), partitions = partitions)
+model <- model_spec(stats::lm, formula = z ~ x)
+modern <- run_validation(design, model, seed = 41L)
+score <- estimate_performance(modern, "rmse")
+knitr::kable(data.frame(Interface = c("Legacy", "Modern"),
+  RMSE = c(legacy$error_rep$test_rmse, score$estimates$estimate)), digits = 2)
+```
+
+Agreement here follows from matching the held-out rows and the pooled RMSE
+estimand. With unequal fold sizes or task masses, averaging fold RMSE
+generally differs from pooled RMSE. The legacy envelope holds error
+summaries. The modern run holds keyed predictions for reassessment without
+refitting. `split_membership()` and `prediction_table()` expose ordered
+draws and prediction availability. Preserve repeated observations as
+separate occurrences in bootstrap or repeated validation designs.
+
+## Check conventions when comparing results
+
+| Concern | Guidance |
+| --- | --- |
+| Bias | `err_default()` uses observed minus predicted. Modern bias uses predicted minus observed. |
+| Event orientation | Legacy AUROC follows the historical ROCR label convention, which can reverse the intended event. Declare the event for modern probability assessment. |
+| Missing predictions | Modern strict assessment requires the selected positive mass. Available-case results condition on eligible retained mass and report the excluded mass. A successfully published job can have missing predictions. |
+| Randomization | Save the realized partitions and the RNG kind as well as seeds when reproducing a reference experiment. The modern runner allocates L'Ecuyer streams to scientific jobs. Identical scalar seeds alone do not match different RNG kinds or opaque learner state. |
+| Parallel work | Legacy repetition and fold modes keep their existing meaning. Modern execution defaults to sequential and can use a caller-managed future plan through `execution`. |
+| Legacy summaries | Preserve established use of custom legacy error functions and permutation importance when that is the required analysis. Modern custom metrics have a keyed prediction and mass contract. |
+
+See the [historical spatial modeling article](spatial-modeling-use-case.html)
+for custom legacy prediction callbacks and `?sperrorest_legacy` for their
+full argument contract. For modern callbacks, see `?model_spec` and
+[probabilistic prediction](custom-pred-and-model-functions.html).
+For saving and sharing results, see [reproducible model validation](reproducible-spatial-validation.html).
+
+## References

@@ -1,0 +1,255 @@
+---
+title: "Diagnosing validation-deployment mismatch"
+subtitle: "Where do validation tasks differ from the prediction map?"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    css: sperrorest-vignette.css
+    includes:
+      in_header: code-copy.html
+      before_body: branding-logo.html
+bibliography: Biblio.bib
+csl: apa.csl
+link-citations: true
+vignette: >
+  %\VignetteIndexEntry{Diagnosing validation-deployment mismatch}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE, comment = "#>", fig.width = 8, fig.height = 4,
+  out.width = "100%", fig.align = "center", dpi = 120
+)
+ready <- all(vapply(c("sf", "terra", "ggplot2", "units"),
+                    requireNamespace, logical(1), quietly = TRUE))
+knitr::opts_chunk$set(eval = ready)
+```
+
+```{r availability, echo=FALSE, eval=TRUE, results='asis'}
+if (!ready) {
+  cat("This tutorial requires the optional R packages sf, terra, ggplot2 and units.\n")
+}
+```
+
+The [gallery](no2-task-gallery.html) showed that resampling can change
+the spatial geometry of validation tasks. But are the resulting tasks
+representative of the situations in which we intend to apply the model?
+In this tutorial we look at spatial and environmental mismatch together,
+before fitting an outcome model.
+
+Think of a task descriptor as information we can obtain for a prediction even when the response is unknown. A distance to the nearest training station is one example; the population count around the prediction location is another. We can compare these quantities for held-out stations and grid cells without pretending that the grid-cell errors are known. This makes the diagnostic useful before committing resources to fitting a model.
+
+## 1. Define the two task populations
+
+The examples use the 2018 German NO₂ case study of @BrenningSuesse2026,
+with a fixed random subsample of 200 eligible monitoring sites and the
+original 2 km deployment grid. Predictor preparation follows the research
+compendium; this smaller experiment is a tutorial, not a reproduction of
+its published performance estimates. All cells in the deployment domain
+receive equal weight. See the [original preparation and attribution](https://github.com/alexanderbrenning/TWCVpaper/tree/81ae3097fdf6fde5355d5b170d7f332138b76be6/inst/data_preparation).
+The package includes the station observations and prediction grid. See
+`help("no2_stations", package = "sperrorest")` for variables and data sources.
+(For data sources, attribution and licensing information, see
+`DATA-LICENSES.md` in the installed package.)
+
+```{r data}
+library(sperrorest)
+library(sf)
+library(terra)
+library(ggplot2)
+
+data("no2_stations", package = "sperrorest")
+stations <- no2_stations
+grid <- rast(system.file("extdata", "no2_grid.tif", package = "sperrorest",
+                         mustWork = TRUE))
+predictors <- names(grid)
+
+# An additional descriptor on a compressed population scale.
+stations$log_population <- log1p(stations$pop_dens_local)
+grid$log_population <- log1p(grid$pop_dens_local)
+descriptor_names <- c(predictors, "log_population")
+```
+```{r target}
+# Convert cell centres only for task characterization; retain the raster.
+locations <- st_as_sf(as.points(grid, na.rm = TRUE))
+locations$cell <- cellFromXY(grid, st_coordinates(locations))
+target <- deployment_task(
+  stations, locations, id = "site", newid = "cell",
+  predictors = descriptor_names
+)
+```
+
+For comparison, we use leave-one-block-out (LOBO) CV with ten k-means
+blocks. Each station is held out once.
+
+```{r design}
+design <- validation_design(
+  stations, id = "site", predictors = descriptor_names,
+  smp_fun = partition_kmeans, smp_args = list(nfold = 10, seed1 = 417)
+)
+```
+
+## 2. Describe the prediction tasks
+
+A **task descriptor** is a measurable characteristic of a prediction
+problem. We use both distance to the closest training observation and
+the predictor values at the location of interest. Unlike prediction
+errors, these descriptors are available at deployment locations too.
+
+```{r descriptors}
+describe <- function(object) {
+  object <- attach_task_descriptors(
+    object, "distance", characterize_tasks(object, descriptor_neighbours)
+  )
+  attach_task_descriptors(
+    object, "environment",
+    characterize_tasks(object, descriptor_predictors,
+                       list(columns = descriptor_names))
+  )
+}
+target <- describe(target)
+```
+
+```{r validation-descriptors}
+validation <- describe(design)
+shift <- diagnose_shift(validation, target,
+                        descriptors = c("distance", "environment"))
+```
+
+::: {.callout .tip}
+**Practical tip.** Characterization does not require the response at a
+prediction location. You can compare candidate validation designs before
+committing time to model fitting or hyperparameter tuning.
+:::
+
+## 3. Where are the distant prediction tasks?
+
+The deployment distance is a property of the monitoring network and
+raster location. Map it to identify regions with little nearby monitoring
+information. Since the cell identifier is retained, no spatial join or
+interpolation of distances is needed. We use `characterize_tasks()`
+again below for clarity and match its task keys explicitly.
+
+```{r distance-map, fig.height=5, fig.cap="Distance from each eligible deployment cell to the nearest monitoring station in the 200-site network (km)."}
+nearest <- characterize_tasks(target, descriptor_neighbours)$values
+# Match by the task identifier, never assume row-order correspondence.
+# The deployment task table associates a task with its cell identifier.
+cell_id <- target$tasks$obs_id[match(nearest$task_id, target$tasks$task_id)]
+distance_map <- grid[[1]]
+values(distance_map) <- NA_real_
+distance_map[as.integer(cell_id)] <- nearest$nn_1_m / 1000
+plot(distance_map, main = "Nearest monitoring station (km)", axes = FALSE)
+plot(vect(stations), add = TRUE, pch = 19, cex = .35)
+```
+
+Distance is a useful descriptor of spatial prediction difficulty, not an
+error estimate. A large distance does not necessarily mean a large error
+if the environment and response are predictable from available covariates.
+
+The map answers a geographical question: where are distant predictions located? To compare validation with deployment we also need a distributional answer: what share of each population is made up of such tasks? A distribution comparison assigns mass to tasks, not to geographical regions simply because they look large on a map.
+
+## 4. Compare environmental distributions
+
+Local population count is particularly relevant to this case study:
+monitoring stations can disproportionately represent populated environments.
+First examine this descriptor on its own, using a logarithmic transformation
+that compresses large counts while retaining zero counts.
+
+```{r population-density, fig.cap="Marginal density of log-transformed local population count at held-out monitoring stations and across the deployment grid."}
+plot_shift(shift, "log_population", type = "density") +
+  labs(x = "log(1 + local population count)", colour = NULL, linetype = NULL) +
+  theme_minimal() + theme(legend.position = "bottom", strip.text = element_blank())
+```
+
+The two curves are normalized separately. Areas under them indicate relative
+frequencies, not the number of stations or grid cells. Gaussian smoothing
+can extend below zero for nonnegative descriptors.
+
+```{r marginals, fig.height=3.5, fig.cap="Marginal densities of additional spatial and environmental task descriptors. Each panel has its own measurement scale."}
+plot_shift(shift, c("elevation", "TRI", "TPI"), type = "density",
+  labels = c(elevation = "Elevation (m)", TRI = "Terrain ruggedness (m)",
+             TPI = "Topographic position (m)")) +
+  labs(colour = NULL, linetype = NULL) + theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+```{r balance, message=FALSE, fig.cap="Absolute standardized mean differences. Larger values indicate greater differences in descriptor means relative to the reference scale."}
+plot_balance(shift, c("nn_1_m", setdiff(descriptor_names, "pop_dens_local")),
+             statistic = "abs_smd") +
+  scale_y_discrete(labels = c(nn_1_m = "Nearest station", elevation = "Elevation",
+    distcoast = "Distance to coast", TRI = "Terrain ruggedness",
+    TPI = "Topographic position", log_population = "Log local population count")) +
+  guides(colour = "none") + theme_minimal()
+```
+
+A difference in mean is only one aspect of distribution shift. Density plots can
+reveal differences in spread and tails that the mean misses. Standardized
+mean differences are descriptive, not hypothesis tests.
+
+## 5. Inspect joint distributions
+
+Marginal agreement can hide a change in how descriptors occur together.
+Look for the combinations of distance and population that are common in
+deployment but rare at held-out stations.
+
+```{r joint, fig.height=4.5, fig.cap="Joint distributions of environmental setting and nearest-neighbour prediction distance. Population counts are logarithmically compressed. The two panels share scales and smoothing."}
+joint_plot <- plot_shift_bivariate(list("LOBO CV" = shift), c("nn_1_m", "log_population")) +
+  facet_wrap(~ series,
+             labeller = labeller(series = function(x) sub(" / base$", "", x))) +
+  scale_x_continuous(breaks = c(0, 100, 200)) +
+  labs(x = "Nearest training station (km)", y = "log(1 + local population count)") +
+  theme_minimal()
+joint_plot$data$x <- joint_plot$data$x / 1000
+joint_plot$data$density <- joint_plot$data$density * 1000
+joint_plot
+```
+
+The LOBO folds hold out stations in generally more populated settings
+and farther from training stations than the deployment cells. The median
+of log(1 + local population count) is 8.90 at the held-out stations and
+5.83 on the grid. For example, 57% of deployment cells have a log count
+below 7 and lie more than 20 km from the nearest training station, compared
+with 13% of LOBO CV tasks. Validation provides less direct evidence for
+that combination. Smoothed densities can extend beyond the observed values.
+For a numerical summary of joint discrepancy, see the energy distance
+option in `diagnose_shift_multivariate()` [@SzekelyRizzo2013].
+
+::: {.callout .caution}
+**Be careful — descriptor sufficiency.** Agreement in the selected
+characteristics does not establish that the conditional distribution of
+prediction error is the same. Unmeasured environmental differences or
+changes in the training context can still matter.
+:::
+
+In practical terms, the result tells us that a score averaged over the held-out stations draws relatively little evidence from the low-population, distant settings that dominate much of the map. It does not tell us whether the score is too high or too low. That depends on the errors the model makes in those settings.
+
+## 6. What can we do about mismatch?
+
+There are two complementary options: change the validation design, or
+change how its prediction errors contribute to assessment. The former
+changes the training geometry; the latter changes the relative weight of
+held-out prediction tasks. The deployment-oriented weighting framework
+of @BrenningSuesse2026 combines these ideas.
+
+The [design gallery](no2-task-gallery.html#gallery-what-happens-to-the-training-set)
+shows which observations the guards remove. Removing neighbours changes
+training distances, while the held-out stations still describe the
+same monitoring locations.
+
+Use `task_descriptor_columns()` to find descriptor names. The
+`?characterize_tasks` reference also links to local sampling density,
+feature-space similarity and reference semivariance. Select descriptors
+that can plausibly affect prediction error.
+
+In the [weighting tutorial](no2-target-weighting.html), we revisit the same NO₂
+problem and compare ordinary and target-weighted performance estimates.
+
+::: {.callout .exercise}
+**Try it yourself.** Replace LOBO CV with random k-fold CV or target-informed buffered LOO.
+Which descriptors respond to the change in design? Which ones stay the
+same, and why?
+:::
+
+## References

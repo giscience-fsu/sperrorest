@@ -1,0 +1,138 @@
+---
+title: "Grouped spatial classification"
+subtitle: "How accurately can we classify pixels in an unseen agricultural field?"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    css: sperrorest-vignette.css
+    includes:
+      in_header: code-copy.html
+      before_body: branding-logo.html
+bibliography: Biblio.bib
+csl: apa.csl
+link-citations: true
+vignette: >
+  %\VignetteIndexEntry{Grouped spatial classification}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+ready <- requireNamespace("ranger", quietly = TRUE) &&
+  requireNamespace("ggplot2", quietly = TRUE)
+knitr::opts_chunk$set(eval = ready, collapse = TRUE, comment = "#>",
+  fig.width = 8, fig.height = 4, fig.align = "center", out.width = "100%", dpi = 120)
+```
+
+```{r availability, echo=FALSE, eval=TRUE, results='asis'}
+if (!ready) cat("Install ranger and ggplot2 to run this example.\n")
+```
+
+In a satellite image, pixels in the same orchard share a crop label,
+management history and growing conditions. A random pixel split can
+therefore assess predictions for fields already represented in training.
+If the map must classify **new fields**, hold out whole fields.
+
+This distinction is not specific to orchards. Multiple pixels, subsamples from one soil profile, or repeated measurements of a single site all create groups. If the intended prediction unit is a previously unseen group, the validation partition should reflect that fact. We will keep the classifier fixed and change only which observations are withheld together.
+
+## Define a crop-mapping task
+
+The Maipo dataset contains 7,713 pixels from 400 Chilean fields, with
+measurements from Landsat images across a growing season [@Pena2015].
+To focus on the effect of grouping, predict the probability that a
+pixel belongs to the crop category coded `crop3`. Use NDVI from
+three image dates as predictors. The field key identifies groups and
+does not enter the model.
+
+```{r data}
+library(sperrorest)
+library(ggplot2)
+data("maipo", package = "sperrorest")
+maipo$pixel <- seq_len(nrow(maipo))
+maipo$crop3 <- factor(ifelse(maipo$croptype == "crop3", "Crop 3", "Other"),
+  levels = c("Other", "Crop 3"))
+```
+
+## Compare pixel and field partitions
+
+Both designs assess every pixel once. `partition_factor_cv()` assigns
+all pixels from one field to the same fold. The alternative treats
+pixels as independent when forming folds.
+
+```{r designs}
+pixel_cv <- validation_design(maipo, c("utmx", "utmy"), id = "pixel",
+  smp_fun = partition_cv, smp_args = list(nfold = 5, seed1 = 41))
+field_cv <- validation_design(maipo, c("utmx", "utmy"), id = "pixel",
+  smp_fun = partition_factor_cv,
+  smp_args = list(fac = "field", nfold = 5, seed1 = 41))
+```
+
+Map the first held-out fold in each design. Each dot marks a field
+centre. Colour shows how much of that field is held out, which
+reveals partial holdouts even when neighbouring pixels overlap.
+
+```{r map, fig.cap="Fraction of sampled pixels held out in each field for the first fold. Blue fields are entirely in training; orange fields are entirely held out. The panels share their extent and coordinate scale."}
+fold_view <- function(design, label) {
+  pixels <- split_data(design, splits = 1, roles = c("train", "test"))
+  pixels$held_out <- as.numeric(pixels$role == "test")
+  field_view <- aggregate(cbind(utmx, utmy, held_out) ~ field, pixels, mean)
+  transform(field_view, design = label)
+}
+folds <- rbind(fold_view(pixel_cv, "Random pixels"), fold_view(field_cv, "Whole fields"))
+ggplot(folds, aes(utmx / 1000, utmy / 1000, colour = held_out)) +
+  geom_point(size = 1.15) + facet_wrap(~ design) + coord_equal() +
+  scale_colour_gradient(low = "#3979B5", high = "#D97756", limits = c(0, 1),
+    breaks = c(0, .5, 1), labels = c("0%", "50%", "100%")) +
+  labs(x = "UTM easting (km)", y = "UTM northing (km)", colour = "Held out") +
+  theme_minimal() + theme(legend.position = "bottom")
+```
+
+Whole-field resampling keeps groups intact. It can still put neighbouring
+fields on opposite sides of a split. If the intended map must generalize
+to geographically separated districts, use a design that also separates
+districts.
+
+## Assess the same classifier under both designs
+
+Fit a probability forest with fixed settings [@Breiman2001;
+@WrightZiegler2017]. Return the probability of the same event in each fold
+to assess the forecasts on a common scale.
+
+```{r model}
+forest <- model_spec(ranger::ranger, formula = crop3 ~ ndvi02 + ndvi05 + ndvi08,
+  model_args = list(probability = TRUE, num.trees = 150, num.threads = 1),
+  packages = "ranger",
+  pred_fun = function(object, newdata) {
+    p <- predict(object, data = newdata)$predictions[, "Crop 3"]
+    prediction_result(p, metadata = list(kind = "probability",
+      event_level = "Crop 3", class_levels = c("Other", "Crop 3")))
+  })
+```
+
+```{r runs}
+pixels <- run_validation(pixel_cv, forest, seed = 41)
+fields <- run_validation(field_cv, forest, seed = 41)
+compare <- rbind(
+  transform(estimate_performance(pixels, "brier")$estimates, design = "Random pixels"),
+  transform(estimate_performance(fields, "brier")$estimates, design = "Whole fields"))
+```
+
+The Brier score compares probabilistic forecasts with the observed crop
+indicator [@Brier1950]. Here each pixel contributes equally; larger
+sampled fields can contribute more pixels to the score.
+
+```{r brier, fig.height=2.7, fig.cap="Pixel-weighted Brier scores under random pixel and whole-field cross-validation. Lower values indicate better probability predictions."}
+ggplot(compare, aes(estimate, design, fill = design)) +
+  geom_col(width = .6, show.legend = FALSE) +
+  scale_fill_manual(values = c("Random pixels" = "#CF4141", "Whole fields" = "#1655C4")) +
+  labs(x = "Brier score", y = NULL) + theme_minimal()
+```
+
+The random-pixel and whole-field Brier scores are
+`r if (ready) sprintf("%.3f and %.3f, respectively", compare$estimate[1], compare$estimate[2]) else "shown above"`.
+The larger whole-field score shows that prediction is harder when the
+classifier sees no training pixels from the field being assessed.
+For the earlier multiclass exercise, see the
+[historical Maipo article](spatial-modeling-use-case.html).
+
+## References

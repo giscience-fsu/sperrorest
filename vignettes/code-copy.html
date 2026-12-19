@@ -1,0 +1,61 @@
+<style>
+pre.sperrorest-copy-block { position: relative; padding-top: 2.4rem; }
+.sperrorest-copy {
+  position: absolute; top: .35rem; right: .35rem; padding: .2rem .4rem;
+  border: 1px solid #9aa8b8; border-radius: 4px; background: #fff;
+  color: #233750; font: 12px system-ui, sans-serif; cursor: pointer;
+}
+.sperrorest-copy:focus-visible { outline: 2px solid #1655c4; }
+.sperrorest-copy-status {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0, 0, 0, 0); white-space: nowrap;
+}
+</style>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  var selector = "pre > code.sourceCode.r, pre > code.r, pre.r > code";
+  document.querySelectorAll(selector).forEach(function (code) {
+    // Knitr's collapsed chunks mark console output with the #> prefix.
+    var lines = code.textContent.split("\n");
+    if (!lines.some(function (line) { return !/^\s*(#>|$)/.test(line); })) return;
+
+    var pre = code.parentElement;
+    if (pre.classList.contains("sperrorest-copy-block")) return;
+    pre.classList.add("sperrorest-copy-block");
+    var button = document.createElement("button");
+    button.className = "sperrorest-copy";
+    button.type = "button";
+    button.textContent = "⧉ Copy";
+    button.setAttribute("aria-label", "Copy R source");
+    var status = document.createElement("span");
+    status.className = "sperrorest-copy-status";
+    status.setAttribute("role", "status");
+
+    button.addEventListener("click", async function () {
+      var source = lines.filter(function (line) { return !/^\s*#>/.test(line); }).join("\n");
+      var copied = false;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(source);
+          copied = true;
+        } catch (error) {
+          // Local files may lack Clipboard API permission.
+        }
+      }
+      if (!copied) {
+        var area = document.createElement("textarea");
+        area.value = source;
+        area.style.cssText = "position:fixed;top:0;left:0;opacity:0;";
+        document.body.appendChild(area);
+        area.select();
+        try { copied = document.execCommand("copy"); } catch (error) {}
+        area.remove();
+        button.focus({preventScroll: true});
+      }
+      button.textContent = copied ? "Copied" : "Copy unavailable";
+      status.textContent = copied ? "R source copied." : "Select the R source and copy it manually.";
+    });
+    pre.append(button, status);
+  });
+});
+</script>

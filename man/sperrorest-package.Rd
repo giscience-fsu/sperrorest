@@ -3,32 +3,145 @@
 \docType{package}
 \name{sperrorest-package}
 \alias{sperrorest-package}
-\title{Spatial Error Estimation and Variable Importance}
+\title{Spatial and deployment-oriented model validation}
 \description{
-This package implements spatial error estimation and permutation-based
-spatial variable importance using different spatial cross-validation
-and spatial block bootstrap methods. To cite `sperrorest' in publications,
-reference the paper by Brenning (2012).
+Estimate predictive performance for a specified prediction problem.
+Validation design determines the training and held-out observations;
+model execution generates predictions; assessment determines how those
+predictions contribute to performance measures. These steps can be reused
+independently, for spatial and ordinary nonspatial data.
 }
+\details{
+Cite Brenning (2012) for the original package. Cite Brenning and
+Suesse (2026) for deployment-oriented assessment or support-adjusted
+validation, according to the method used.
+Verified occurrence correspondence, execution declarations and separately
+reusable predictions support independent reassessment. Reproduction of
+the original experiment also relies on archived inputs, implementation,
+software and relevant external state (Schlögl et al., 2026).
+}
+\section{Three scientific questions}{
+
+\enumerate{
+\item \strong{Which prediction tasks should be validated?} Construct reusable
+designs and describe the training context and prediction locations.
+Spatial and target-informed resampling can change the distribution
+of prediction tasks.
+\item \strong{Whose errors should count?} Compare validation and deployment task
+distributions. Calibration and density-ratio weights change the
+assessment population without refitting. Adequate empirical overlap
+and relevant descriptors are necessary for a deployment interpretation.
+\item \strong{At what support should performance be assessed?} Conditionally
+adjust selected regression metrics for reference measurement error
+and spatial change of support, using stated variance and covariance
+assumptions. This is distinct from task-distribution adjustment.
+}
+}
+
+\section{A first workflow}{
+
+Construct a \code{\link[=validation_design]{validation_design()}}, describe the learner with
+\code{\link[=model_spec]{model_spec()}}, execute \code{\link[=run_validation]{run_validation()}} and assess its retained
+predictions with \code{\link[=estimate_performance]{estimate_performance()}}. Use \code{\link[=prediction_table]{prediction_table()}}
+to inspect the held-out predictions. The same design can be used for
+several models; the same predictions can be used for several assessments.
+Use \code{\link[=reproducibility_report]{reproducibility_report()}} to prepare scientific study metadata and
+\code{\link[=write_reproducibility_report]{write_reproducibility_report()}} for portable Markdown or JSON.
+Use \code{\link[=fit_model]{fit_model()}} and the standard \code{predict()} generic to refit the
+learning procedure on all eligible training data for deployment.
+
+Optional learner adapters and imports connect this workflow to other
+modeling ecosystems. Persistent execution and archival export support
+independent monitoring and reassessment. The legacy \code{\link[=sperrorest_legacy]{sperrorest_legacy()}}
+interface retains historical metrics and permutation-based variable
+importance.
+}
+
+\section{Find functions by workflow}{
+
+\itemize{
+\item Start here: \code{\link[=validation_design]{validation_design()}}, \code{\link[=model_spec]{model_spec()}}, \code{\link[=run_validation]{run_validation()}},
+\code{\link[=estimate_performance]{estimate_performance()}}, \code{\link[=prediction_table]{prediction_table()}}. Omit coords and crs for
+ordinary nonspatial data. Names such as x and y remain predictors unless
+declared as coordinates.
+\item Nonspatial resampling: \code{\link[=partition_cv]{partition_cv()}}, \code{\link[=partition_loo]{partition_loo()}},
+\code{\link[=represampling_bootstrap]{represampling_bootstrap()}}. \code{\link[=split_data]{split_data()}} inspects membership with or
+without spatial geometry.
+\item Spatial resampling: \code{\link[=partition_kmeans]{partition_kmeans()}},
+\code{\link[=buffered_loo_design]{buffered_loo_design()}}, \code{\link[=target_buffered_loo_design]{target_buffered_loo_design()}},
+\code{\link[=buffered_lmo_design]{buffered_lmo_design()}}, \code{\link[=target_buffered_lmo_design]{target_buffered_lmo_design()}}, \code{\link[=nndm_design]{nndm_design()}},
+\code{\link[=knndm_design]{knndm_design()}}, \code{\link[=split_membership]{split_membership()}}, \code{\link[=split_data]{split_data()}},
+\code{\link[=plot_validation_split]{plot_validation_split()}}.
+\item Deployment and task characterization: \code{\link[=deployment_task]{deployment_task()}},
+\code{\link[=characterize_tasks]{characterize_tasks()}}, \code{\link[=attach_task_descriptors]{attach_task_descriptors()}},
+\code{\link[=task_descriptor_columns]{task_descriptor_columns()}}.
+\item Shift diagnostics: \code{\link[=diagnose_shift]{diagnose_shift()}}, \code{\link[=diagnose_shift_multivariate]{diagnose_shift_multivariate()}},
+\code{\link[=plot_shift]{plot_shift()}}, \code{\link[=plot_shift_bivariate]{plot_shift_bivariate()}}, \code{\link[=plot_balance]{plot_balance()}}.
+\item Weighting: \code{\link[=weight_uniform]{weight_uniform()}}, \code{\link[=weight_calibration]{weight_calibration()}},
+\code{\link[=weight_density_ratio]{weight_density_ratio()}}, \code{\link[=regularize_weights]{regularize_weights()}}, \code{\link[=plot_weights]{plot_weights()}}.
+\item Support adjustment: \code{\link[=support_adjust_performance]{support_adjust_performance()}},
+\code{\link[=spherical_support_variance]{spherical_support_variance()}}.
+\item Persistence and reproducibility: \code{\link[=read_validation_run]{read_validation_run()}},
+\code{\link[=monitor_validation]{monitor_validation()}}, \code{\link[=reproducibility_report]{reproducibility_report()}}, \code{\link[=export_validation]{export_validation()}}.
+\item Interoperability: \code{\link[=model_spec_mlr3]{model_spec_mlr3()}}, \code{\link[=import_predictions]{import_predictions()}},
+\code{\link[=import_mlr3]{import_mlr3()}}, \code{\link[=import_caret]{import_caret()}}, \code{\link[=import_tidymodels]{import_tidymodels()}}.
+\item Legacy execution: \code{\link[=sperrorest_legacy]{sperrorest_legacy()}} and \code{\link[=err_default]{err_default()}}. Established
+partition generators remain useful in modern designs.
+}
+}
+
+\section{Tutorials}{
+
+Use \code{browseVignettes("sperrorest")} to find the articles.
+\itemize{
+\item \strong{Foundations.} Start with spatial cross-validation for Meuse soil zinc.
+\item \strong{Scientific workflow.} The German NO2 sequence covers spatial prediction,
+validation designs, deployment mismatch and target-oriented weighting.
+The articles use the bundled \link{no2_stations} and \link{no2_grid} teaching data.
+\item \strong{Advanced methodology.} Explore weight regularization, support-adjusted
+validation, probabilistic NO2 prediction and grouped crop classification.
+\item \strong{Practical workflows.} Archive predictions for reassessment, or run,
+monitor and resume spatial validation.
+\item \strong{Interoperability.} Fit and tune mlr3, caret or tidymodels learners within
+spatial validation.
+\item \strong{Compatibility.} See the migration guide and historical Maipo case study.
+}
+}
+
 \references{
-Brenning, A. 2012. Spatial cross-validation and bootstrap for the
-assessment of prediction rules in remote sensing: the R package 'sperrorest'.
-2012 IEEE International Geoscience and Remote Sensing Symposium (IGARSS),
-23-27 July 2012, p. 5372-5375.
+Brenning, A. (2012). Spatial cross-validation and bootstrap for the
+assessment of prediction rules in remote sensing: The R package sperrorest.
+2012 IEEE International Geoscience and Remote Sensing Symposium, 5372–5375.
+\doi{10.1109/IGARSS.2012.6352393}
 
-Brenning, A. 2005. Spatial prediction models for landslide hazards:
-review, comparison and evaluation. Natural Hazards and Earth System Sciences,
-5(6): 853-862.
+Brenning, A. and Suesse, T. (2026). Aligning Validation with Deployment in
+Spatial Prediction: Target-Weighted Cross-Validation. arXiv preprint.
+\doi{10.48550/arXiv.2603.29981}
 
-Russ, G. & A. Brenning. 2010a. Data mining in precision agriculture:
-Management of spatial information. In 13th International Conference on
-Information Processing and Management of Uncertainty, IPMU 2010; Dortmund;
-28 June - 2 July 2010.  Lecture Notes in Computer Science,
-6178 LNAI: 350-359.
+Brenning, A. and Suesse, T. (2026). Support-adjusted validation metrics
+in environmental prediction: A minimal-information framework [Preprint].
+SSRN. \doi{10.2139/ssrn.7477848}.
 
-Russ, G. & A. Brenning. 2010b. Spatial variable importance assessment for
-yield prediction in Precision Agriculture. In Advances in Intelligent
-Data Analysis IX, Proceedings, 9th International Symposium, IDA 2010,
-Tucson, AZ, USA, 19-21 May 2010.
-Lecture Notes in Computer Science, 6065 LNCS: 184-195.
+Schlögl, M., Waltersdorfer, L., Regner, P., Siposova, A., and Brenning, A.
+(2026). Overcoming barriers to reproducibility in geoscientific data analysis:
+Challenges and practical implementation strategies. Environmental Modelling
+& Software, 200, 106962. \doi{10.1016/j.envsoft.2026.106962}
+\url{https://rexthor.gitlab.io/reproducibility-in-geosciences/checklist.html}
+}
+\seealso{
+\code{\link[=run_validation]{run_validation()}}, \code{\link[=estimate_performance]{estimate_performance()}}, \code{\link[=prediction_result]{prediction_result()}},
+\code{\link[=import_predictions]{import_predictions()}}, \code{\link[=import_mlr3]{import_mlr3()}}, \code{\link[=import_caret]{import_caret()}}, \code{\link[=import_tidymodels]{import_tidymodels()}},
+\code{\link[=validation_design]{validation_design()}}, \code{\link[=deployment_task]{deployment_task()}}, \code{\link[=characterize_tasks]{characterize_tasks()}},
+\code{\link[=diagnose_shift]{diagnose_shift()}}, \code{\link[=weight_calibration]{weight_calibration()}}, \code{\link[=weight_density_ratio]{weight_density_ratio()}},
+\code{\link[=regularize_weights]{regularize_weights()}}
+}
+\author{
+\strong{Maintainer}: Alexander Brenning \email{alexander.brenning@uni-jena.de} (\href{https://orcid.org/0000-0001-6640-679X}{ORCID})
+
+Other contributors:
+\itemize{
+  \item Patrick Schratz \email{patrick.schratz@gmail.com} (\href{https://orcid.org/0000-0003-0748-6624}{ORCID}) [contributor]
+  \item Tobias Herrmann \email{herrmann.tobias89@gmail.com} (\href{https://orcid.org/0000-0001-9768-0708}{ORCID}) [contributor]
+}
+
 }

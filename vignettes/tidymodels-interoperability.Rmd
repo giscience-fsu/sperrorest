@@ -1,0 +1,143 @@
+---
+title: "Using tidymodels with sperrorest"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    css: sperrorest-vignette.css
+    includes:
+      in_header: code-copy.html
+      before_body: branding-logo.html
+bibliography: Biblio.bib
+csl: apa.csl
+link-citations: true
+vignette: >
+  %\VignetteIndexEntry{Using tidymodels with sperrorest}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+packages <- c("sp", "ggplot2", "rsample", "workflows", "recipes",
+              "parsnip", "tune", "yardstick", "glmnet")
+ready <- all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))
+knitr::opts_chunk$set(eval = ready, collapse = TRUE, comment = "#>",
+  fig.width = 7.5, fig.height = 4, fig.align = "center", out.width = "100%", dpi = 120)
+```
+
+```{r availability, echo=FALSE, eval=TRUE, results='asis'}
+if (!ready) cat("Optional packages needed for this example:", paste(packages, collapse = ", "), "\n")
+```
+
+River distance is skewed and elevation is on a different scale. A
+tidymodels recipe lets us transform these predictors and estimate their
+scaling within the same spatial validation workflow that tunes a ridge
+regression [@KuhnSilge2022].
+
+Transformations such as standardization have parameters estimated from data. They are part of the fitted model, not an innocuous step that can always be performed before validation. We want to assess the complete procedure that learns the transformations, chooses the penalty and fits the regression. A tidymodels workflow provides a convenient way to keep those operations together inside each outer split.
+
+## Assemble the data and learner
+
+Use the 155 Meuse soil samples and their original identifiers. The study
+measured zinc in the Meuse floodplain [@RikkenVanRijn1993].
+
+```{r data}
+library(sperrorest)
+data("meuse", package = "sp", envir = environment())
+meuse$site <- rownames(meuse)
+library(ggplot2)
+```
+
+Divide the outer training area into western and eastern halves for inner
+CV. The recipe logs normalized river distance with a small offset, then
+centres and scales both predictors on the current analysis half. The
+workflow chooses the ridge penalty by inner RMSE and re-estimates the
+recipe on all the outer training observations for its final fit.
+
+```{r inner-blocks}
+inner_test <- function(data) {
+  west <- head(order(data$x), nrow(data) %/% 2L)
+  list(west = west, east = setdiff(seq_len(nrow(data)), west))
+}
+```
+
+```{r tidymodels-learner}
+spec <- model_spec(function(data) {
+  test <- inner_test(data)
+  splits <- Map(function(train, assess) {
+    rsample::make_splits(list(analysis = train, assessment = assess), data)
+  }, rev(test), test)
+  resamples <- rsample::manual_rset(splits, names(test))
+
+  recipe <- recipes::recipe(zinc ~ dist + elev, data = data)
+  recipe <- recipes::step_log(recipe, dist, offset = .01)
+  recipe <- recipes::step_normalize(recipe, recipes::all_predictors())
+  learner <- parsnip::linear_reg(penalty = tune::tune(), mixture = 0)
+  learner <- parsnip::set_engine(learner, "glmnet")
+  workflow <- workflows::add_recipe(workflows::add_model(workflows::workflow(), learner),
+                                     recipe)
+  tuning <- tune::tune_grid(workflow, resamples, grid = data.frame(penalty = c(.1, 1, 10)),
+    metrics = yardstick::metric_set(yardstick::rmse),
+    control = tune::control_grid(allow_par = FALSE))
+  best <- tune::select_best(tuning, metric = "rmse")
+  workflows::fit(tune::finalize_workflow(workflow, best), data = data)
+}, response = "zinc", packages = c("rsample", "workflows", "recipes",
+  "parsnip", "tune", "yardstick", "glmnet"),
+pred_fun = function(object, newdata) stats::predict(object, new_data = newdata)$.pred)
+```
+
+The inner resamples are defined using only the table supplied to the fitting callback. `tune_grid()` compares candidate penalties with the recipe fitted separately within each inner analysis set. `select_best()` selects the configuration, `finalize_workflow()` applies it, and the final fit learns the recipe again using all outer training observations. sperrorest then uses the returned workflow to predict the outer test block.
+
+## Assess predictions in held-out blocks
+
+Build three leave-one-block-out (LOBO) folds from the site coordinates.
+sperrorest supplies one outer training sample at a time to the model.
+
+```{r design}
+design <- validation_design(meuse, c("x", "y"), id = "site", crs = 28992,
+  smp_fun = partition_kmeans, smp_args = list(nfold = 3L, seed1 = 41L))
+```
+
+```{r validation}
+run <- run_validation(design, spec, seed = 41L)
+score <- estimate_performance(run, "rmse")
+held_out <- prediction_table(run)$tasks
+```
+
+Plot zinc predictions against measured concentrations at the outer held-out
+sites. Departures from the diagonal identify the larger prediction errors.
+
+```{r prediction-errors, fig.cap="Held-out Meuse zinc concentrations and predictions. The dashed line marks perfect agreement."}
+ggplot(held_out, aes(observed, prediction)) +
+  geom_abline(colour = "grey50", linetype = "dashed") +
+  geom_point(colour = "#1655C4", alpha = .75) + coord_equal() +
+  labs(x = "Observed zinc (mg/kg)", y = "Predicted zinc (mg/kg)") +
+  theme_minimal()
+```
+
+The pooled outer RMSE is `r if (ready) sprintf("%.0f mg/kg", score$estimates$estimate) else "calculated above"`.
+The ridge model underestimates several high concentrations. A linear
+fit on the raw scale can also return negative predictions. Use an
+appropriate response model if a lower bound is important.
+
+::: {.callout}
+**Key concept — fitted preprocessing is part of the model.** Centring
+and scaling on all sites would let held-out blocks influence the fit.
+The outer RMSE here assesses the recipe and tuned learner together.
+:::
+
+See the [tune documentation](https://tune.tidymodels.org/) for tuning
+options and `?import_tidymodels` for existing external predictions.
+
+## From validation to final fitting
+
+For deployment, call `fit_model()` on the same model specification and the
+complete training dataset. The declared inner resampling, preprocessing
+and tuning procedure is executed afresh, not replaced by a configuration
+selected in an arbitrary outer fold. The validation scores concern the
+learning procedure under the outer design.
+
+See also the [mlr3 interoperability tutorial](mlr3-interoperability.html)
+and the [caret interoperability tutorial](caret-interoperability.html) for the
+same separation of inner learning and outer assessment.
+
+## References

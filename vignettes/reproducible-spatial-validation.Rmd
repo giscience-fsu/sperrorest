@@ -1,0 +1,222 @@
+---
+title: "Reproducible model validation"
+subtitle: "From data provenance to archived results"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    css: sperrorest-vignette.css
+    includes:
+      in_header: code-copy.html
+      before_body: branding-logo.html
+bibliography: Biblio.bib
+csl: apa.csl
+link-citations: true
+vignette: >
+  %\VignetteIndexEntry{Reproducible model validation}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+ready <- all(vapply(c("sf", "sp", "ranger", "ggplot2"), requireNamespace, logical(1), quietly = TRUE))
+knitr::opts_chunk$set(eval = ready, collapse = TRUE, comment = "#>",
+  fig.width = 7.5, fig.height = 4.8, fig.align = "center", out.width = "100%", dpi = 120)
+knitr::read_chunk("meuse-reproducible-setup.R")
+```
+
+```{r availability, eval=TRUE, echo=FALSE, results='asis'}
+if (!ready) cat("This example requires sf, sp, ranger and ggplot2.\n")
+```
+
+Imagine that your soil-zinc mapping paper has been published for two years. A colleague wants to compare a new prediction method with your random forest, while a reviewer asks which sites were actually withheld during validation. You still have the reported RMSE, but that single number cannot answer either question.
+
+What if you had kept the held-out predictions, their observation identities, the actual partitions, and the information needed to identify the inputs and model configuration? Your colleague could calculate another performance measure from the same predictions; you could inspect the validation design without relying on a remembered seed. Reproducing the original model fits would still require the implementation and inputs. These are different levels of reproducibility [@Schloegl2026].
+
+In this tutorial we prepare a small research archive for a spatial validation experiment, read the evidence it contains, and use it to answer a new question without refitting.
+
+## Identify the samples and the prediction population
+
+The field team sampled topsoil in the Meuse floodplain near Stein. The
+`sp` documentation attributes the fieldwork to Ruud van Rijn and
+Mathieu Rikken and the R compilation to Edzer Pebesma [@RikkenVanRijn1993].
+The row names of `meuse` are the original sample numbers. Keep them as
+observation IDs so each held-out prediction can be traced to its sample.
+We use all 40 m grid cells, in the same RD New projection (EPSG:28992),
+as the prediction population. The sampling sites and the grid play
+different roles even though both are stored as points in R.
+
+The forest uses normalized distance to the river and flood-frequency
+class, which are present in both tables. We omit organic matter
+because it is missing from the grid and incomplete at the observations.
+The original coordinates and coordinates rotated by 45 degrees give
+the tree splits additional orientations. This is a modelling choice
+whose value has to be judged in validation.
+
+```{r meuse-data}
+```
+
+Plot the sampled sites alongside the grid. The grid delineates where
+the model is intended for use. The uneven distribution of samples
+motivates a design that considers prediction distances.
+
+```{r source-map, fig.cap="The 40 m Meuse prediction grid (blue) and soil sampling locations (red) in Dutch RD New."}
+library(ggplot2)
+ggplot() +
+  geom_sf(data = locations, colour = "#9AB9DB", size = .5) +
+  geom_sf(data = observations, colour = "#CF4141", size = 1.4) +
+  labs(x = NULL, y = NULL) + theme_minimal()
+```
+
+## Declare the sources and preserve the experiment
+
+A colleague needs to know where the inputs came from and what changed
+between acquisition and model fitting. Declare the input names,
+provider, access version, links and preprocessing. Those statements
+come from the analyst. Here the access version is the installed
+version of `sp`. The upstream documentation leaves the origin of the
+grid flood-frequency map unresolved, and we leave a data-specific
+redistribution licence undeclared.
+
+We use target-buffered leave-many-out (LMO) validation. Each split tests
+a small group and excludes nearby training sites as needed to approximate
+the deployment prediction distances, retaining at least 100 training sites
+[@BrenningSuesse2026]. The design records the actual train and test groups.
+The realized partitions from the generator are registered with the
+source declarations for the assessed design.
+
+```{r meuse-design}
+```
+
+The random forest uses 60 trees and one thread in this demonstration.
+Register the outcome, predictors and fitting choices before executing.
+The seed lets sperrorest assign a recorded R random stream to each split.
+
+```{r meuse-forest}
+```
+
+```{r run}
+research <- list(
+  title = "Meuse floodplain zinc prediction",
+  description = "Illustrative research-compendium metadata",
+  prediction_problem = list(response_unit = "mg/kg",
+    response_transform = "Original zinc scale",
+    target = "Topsoil zinc concentration",
+    domain = "3103 cells of the 40 m Meuse grid (EPSG:28992)"),
+  design = list(label = "Target-buffered leave-many-out",
+    rationale = "Registered partitions from the target-buffered generator"),
+  models = list(model = list(label = "Zinc random forest",
+    method = "Random forest regression"))
+)
+run <- run_validation(design, forest, seed = 41L,
+                      execution = list(research = research))
+score <- estimate_performance(run, "rmse")
+```
+
+Notice the division of responsibilities. We declare the scientific origin of the data and the transformations we applied. sperrorest records the actual validation partitions and execution evidence. Recording the source is not equivalent to independently verifying its contents or licensing terms. A source declaration makes it easier for a later reader to locate and evaluate that evidence.
+
+## Read the evidence before sharing it
+
+The report brings together information from the design, the execution
+and the assessment. Inspect it before deciding what evidence to send
+to a colleague. In particular, check how many intended tasks contributed
+predictions and whether the assessment retained their mass.
+
+```{r report}
+final_model <- fit_model(forest, observations, id = "site", seed = 41L)
+forecast <- predict(final_model, locations, id = "cell")
+report <- reproducibility_report(run, assessment = score,
+  final_fit = final_model, deployment = forecast)
+print(report)
+```
+
+The report shows that all 155 intended held-out predictions were available
+for the zinc RMSE. The final forest uses the same declared learning
+procedure, with 155 observations supplied for training and predictions
+for 3,103 grid locations. The recorded procedure linkage does not
+independently assess the particular fitted forest. The declared sources explain how the inputs were
+obtained. The recorded seed and environment document this execution.
+The verified assessment is tied to the retained predictions and its
+specified population. Implementation status is unresolved in this
+example because we did not declare a versioned analysis implementation
+for refitting. An R version and seed alone cannot establish that an
+independently run forest will reproduce those predictions.
+
+How would you use this report before submitting a manuscript? First, establish that the reported score refers to the intended assessment population. Then identify which inputs and software were used. Finally, investigate unresolved declarations: in this example, a colleague who wants to refit will need the actual model code and data preparation instructions. The report makes such gaps visible; it does not fill them automatically.
+
+Study titles, scientific units, creators and affiliations are researcher
+declarations, not inferred from the software or computer account. In an
+actual deposit, include the real creators, related publications and
+applicable data and research-output licences. The report distinguishes
+recorded evidence from these statements. It also distinguishes the
+observations supplied for training from internal learner membership,
+where explicit evidence exists.
+
+## Export the evidence and reassess without refitting
+
+Export the compact archive for a colleague who wants to check the
+performance estimates. The file names below come from the actual
+export. `evidence.rds` contains the retained prediction and assessment
+records. The CSV tables are easier to inspect without R, while the
+report and README explain the evidence and the checksum table lets the
+recipient check the copied files. The Markdown and versioned JSON sidecars
+are generated from the same scientific report: Markdown is for human
+readers, JSON for software, and the RDS contains exact reassessment
+evidence. You can also write the reports separately with
+`write_reproducibility_report(report, path, format = "markdown")` or
+`format = "json"`. The compact archive includes summaries of the linked
+final fit and predictions, not the fitted learner or entire prediction map.
+
+```{r export}
+archive <- export_validation(run, tempfile("meuse-archive-"),
+  assessment = score, final_fit = final_model, deployment = forecast)
+list.files(archive)
+```
+
+A recipient can read the retained prediction collection in a new R
+session and recalculate RMSE from the recorded held-out predictions
+and observed responses. They can also compute mean absolute error
+(MAE) for those same tasks.
+
+```{r reassess}
+relocated <- tempfile("copied-archive-")
+dir.create(relocated)
+stopifnot(all(file.copy(list.files(archive, full.names = TRUE), relocated)))
+checks <- read.csv(file.path(relocated, "checksums.csv"))
+actual <- vapply(file.path(relocated, checks$file), digest::digest,
+  character(1), algo = "sha256", file = TRUE, serialize = FALSE)
+stopifnot(identical(unname(actual), checks$sha256))
+# Only load RDS evidence from a trusted source.
+saved <- readRDS(file.path(relocated, "evidence.rds"))
+reassessment <- estimate_performance(saved$predictions$model, c("rmse", "mae"))
+reassessment$estimates[c("metric", "estimate", "retained_mass")]
+```
+
+The original and reassessed RMSEs are both
+`r if (ready) sprintf("%.2f mg/kg", reassessment$estimates$estimate[reassessment$estimates$metric == "rmse"]) else "shown above"`.
+MAE summarizes absolute rather than squared errors. It answers a
+different question using the same evidence. The compact archive does
+not include the full model inputs, fitted models or acquisition
+workflow, so the recipient cannot refit from this archive alone.
+
+::: {.callout .caution}
+**Review the archive before sharing.** Portable reports omit raw
+observations and machine-specific process details, but review free text
+and metadata for sensitive information. The compact archive still
+contains original sample identifiers, held-out responses and predictions.
+A redacted report does not anonymize the archive. Share it only when the
+data permissions and intended audience allow it; load RDS files only
+from trusted producers.
+:::
+
+A **reassessment** recomputes performance from retained predictions and
+settings. **Refitting** needs the inputs, the model implementation, the
+software environment and the randomization. **Reproducing the research
+workflow** also means recovering the original acquisition and
+preparation decisions. The
+[reproducibility checklist](https://rexthor.gitlab.io/reproducibility-in-geosciences/checklist.html)
+helps plan the evidence needed for each of these goals [@Schloegl2026].
+
+Continue with [running and monitoring an experiment](persistent-validation.html)
+to see how the same design and model can be published and resumed.
+
+## References

@@ -1,0 +1,333 @@
+---
+title: "Getting started with spatial cross-validation"
+subtitle: "Predicting soil zinc concentrations in the Meuse floodplain"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    css: sperrorest-vignette.css
+    includes:
+      in_header: code-copy.html
+      before_body: branding-banner.html
+bibliography: Biblio.bib
+csl: apa.csl
+link-citations: true
+vignette: >
+  %\VignetteIndexEntry{Getting started with spatial cross-validation}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE, comment = "#>",
+  fig.width = 8, fig.height = 4, out.width = "100%",
+  fig.align = "center", dpi = 120
+)
+ready <- all(vapply(c("sp", "sf", "ggplot2"), requireNamespace,
+                    logical(1), quietly = TRUE))
+knitr::opts_chunk$set(eval = ready)
+```
+
+```{r dependencies, echo=FALSE, eval=TRUE, results='asis'}
+if (!ready) {
+  cat("**Optional packages required:** sp, sf and ggplot2. Install these to run the examples.\n")
+}
+```
+
+Imagine that you have been asked to map zinc concentrations across a floodplain. You have measurements at 155 locations and can fit a regression model, but you cannot directly check its predictions everywhere on the map. Cross-validation offers a way to investigate prediction error: temporarily withhold observations, fit the model to the remaining data, and predict the withheld values.
+
+The crucial choice is what to withhold. Predicting between nearby sampling sites is a different problem from predicting in a poorly sampled part of the floodplain. We will explore this distinction before considering a more ambitious national mapping application.
+
+In this tutorial, we compare two cross-validation designs for the same
+regression model. Along the way, you will learn to inspect spatial folds,
+retrieve held-out predictions and calculate performance measures without
+refitting the model.
+
+## 1. Explore the observations
+
+The Meuse dataset contains soil heavy-metal measurements from the floodplain
+of the river Meuse in the Netherlands. We use zinc concentrations (mg/kg)
+and a normalized distance-to-river predictor (`dist`, scaled to [0, 1]
+from a 20 m grid). The field-survey distance in metres is stored separately
+as `dist.m`. The point coordinates are in Dutch Rijksdriehoeksmeting
+(Amersfoort / RD New, EPSG:28992), in metres. The soil survey is credited
+to @RikkenVanRijn1993 in the
+[Meuse dataset documentation](https://rsbivand.github.io/sp/reference/meuse.html).
+
+```{r data}
+library(sperrorest)
+library(sf)
+library(ggplot2)
+
+data(meuse, package = "sp")
+meuse <- st_as_sf(meuse, coords = c("x", "y"), crs = 28992)
+meuse$site <- paste0("site-", rownames(meuse))
+meuse$log_zinc <- log(meuse$zinc)
+```
+
+```{r map, fig.cap="Observed soil zinc concentrations. The colour scale is logarithmic; the map preserves the projected coordinate geometry."}
+ggplot(meuse) +
+  geom_sf(aes(colour = zinc), size = 2.5) +
+  scale_colour_viridis_c(trans = "log10") +
+  labs(colour = "Zinc (mg/kg)", x = NULL, y = NULL) +
+  theme_minimal()
+```
+
+The observations are irregularly distributed. When predicting at an
+unsampled location, nearby observations may be available, or the model may
+have to extrapolate over a much greater distance.
+
+## 2. Specify a simple model
+
+We use a linear regression relating natural-log zinc concentration to
+`dist`. This is a deliberately simple starting point, not a claim that the
+model is optimal for the Meuse floodplain.
+
+```{r relationship, fig.cap="Relationship between the response and the distance-to-river predictor."}
+ggplot(meuse, aes(dist, log_zinc)) +
+  geom_point(alpha = 0.65) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE) +
+  labs(x = "Normalized distance to the river",
+       y = "log(zinc)") +
+  theme_minimal()
+```
+
+A **model specification** tells sperrorest how to fit a model and how to
+predict from it. The specification does not fit the model yet.
+
+```{r model}
+model <- model_spec(
+  model_fun = lm,
+  formula = log_zinc ~ dist
+)
+```
+
+The response is explicitly stored on the log scale. All performance
+measures in this tutorial therefore refer to natural-log concentrations,
+not concentrations in mg/kg.
+
+## 3. Generate validation tasks
+
+We compare random five-fold cross-validation with leave-one-block-out
+(LOBO) CV, a spatial CV design. Following @Brenning2012, we use k-means
+clustering of the coordinates to form five blocks. Each design holds out
+every observation once.
+
+```{r random-design}
+random <- validation_design(
+  meuse, id = "site",
+  smp_fun = partition_cv,
+  smp_args = list(nfold = 5, seed1 = 42)
+)
+```
+
+```{r spatial-design}
+spatial <- validation_design(
+  meuse, id = "site",
+  smp_fun = partition_kmeans,
+  smp_args = list(nfold = 5, seed1 = 42)
+)
+```
+
+A **validation design** records which observations are used for training
+and testing. The same design can be reused with different models.
+
+Let's look at the held-out folds. `split_data()` returns the observation
+geometry alongside each site's fold label.
+
+```{r fold-map, fig.height=4.8, fig.cap="Random five-fold CV (left) and LOBO CV (right). Colours identify the held-out folds."}
+folds <- rbind(
+  transform(split_data(random), design = "Random CV"),
+  transform(split_data(spatial), design = "LOBO CV")
+)
+folds$design <- factor(folds$design, levels = c("Random CV", "LOBO CV"))
+
+ggplot(folds) +
+  geom_sf(aes(colour = split_label), size = 1.8) +
+  facet_wrap(~ design) +
+  labs(colour = "Fold", x = NULL, y = NULL) +
+  theme_minimal()
+```
+
+::: {.callout}
+**Key concept — validation tasks.** Each held-out prediction is a task:
+learn from the training observations and predict at the held-out site.
+Changing the resampling design changes the distribution of these tasks.
+:::
+
+## 4. Run the validation experiment
+
+Now fit the model separately on each training set and predict at its
+held-out sites. The runner retains the predictions for later assessment.
+
+```{r run}
+random_run <- run_validation(random, model, seed = 41)
+spatial_run <- run_validation(spatial, model, seed = 41)
+```
+
+Inspect observed and predicted values using `prediction_table()`.
+
+```{r inspect}
+random_pred <- prediction_table(random_run)$tasks
+spatial_pred <- prediction_table(spatial_run)$tasks
+
+random_pred$design <- "Random CV"
+spatial_pred$design <- "LOBO CV"
+predictions <- rbind(random_pred, spatial_pred)
+predictions$design <- factor(predictions$design, levels = levels(folds$design))
+```
+
+```{r observed-predicted, fig.cap="Held-out predictions on the natural-log concentration scale. The diagonal represents perfect predictions."}
+ggplot(predictions, aes(observed, prediction)) +
+  geom_abline(slope = 1, intercept = 0, colour = "grey55") +
+  geom_point(alpha = 0.65, colour = "#3979b5") +
+  facet_wrap(~ design) +
+  coord_equal() +
+  labs(x = "Observed log(zinc)", y = "Predicted log(zinc)") +
+  theme_minimal()
+```
+
+Each row of the held-out prediction table represents a prediction made without using that observation as a training response. Keeping these predictions, instead of keeping only a fold-level error statistic, allows us to change the measure of performance later. The same observation may appear more than once in a repeated design; it is the prediction task, not just the observation, that identifies an assessment record.
+
+## 5. Compare predictive performance
+
+The root mean squared error (RMSE) summarizes the magnitude of prediction
+errors. The mean absolute error (MAE) provides a complementary summary.
+
+```{r scores}
+random_score <- estimate_performance(random_run, c("rmse", "mae"))
+spatial_score <- estimate_performance(spatial_run, c("rmse", "mae"))
+
+scores <- rbind(
+  transform(random_score$estimates, design = "Random CV"),
+  transform(spatial_score$estimates, design = "LOBO CV")
+)
+scores$design <- factor(scores$design, levels = levels(folds$design))
+```
+
+```{r score-plot, fig.cap="Pooled held-out RMSE and MAE for each design, on the log concentration scale. These are point estimates, not confidence intervals."}
+ggplot(scores, aes(metric, estimate, fill = design)) +
+  geom_col(position = "dodge", width = 0.65) +
+  scale_fill_manual(values = c("Random CV" = "#b36b42", "LOBO CV" = "#3979b5")) +
+  labs(x = NULL, y = "Error in log(zinc)", fill = "Design") +
+  theme_minimal()
+```
+
+LOBO CV yielded only slightly higher errors for this
+model and these partitions. RMSE increased from 0.490 to 0.502, and MAE
+from 0.391 to 0.402, on the natural-log zinc scale.
+
+::: {.callout .tip}
+**Practical tip.** The model fits are already complete. Calculate another
+performance measure using the same run, without repeating cross-validation.
+:::
+
+## 6. Spatial patterns of held-out prediction errors
+
+A single error measure hides spatial patterns. Map the signed held-out
+errors from LOBO CV (prediction minus observation). These errors come
+from different fitted instances of the same learning procedure. They
+are not residuals from the final model, nor do they establish local
+prediction accuracy at unsampled locations.
+
+```{r errors}
+residuals <- transform(spatial_pred, error = prediction - observed)
+errors <- merge(split_data(spatial), residuals[c("task_id", "error")], by = "task_id")
+```
+
+```{r error-map, fig.height=4.8, fig.cap="Signed held-out prediction errors for spatial cross-validation. Positive errors indicate overprediction on the log scale."}
+ggplot(errors) +
+  geom_sf(aes(fill = error), shape = 21, colour = "grey30",
+          stroke = .2, size = 3) +
+  scale_fill_gradient2(low = "#3979b5", mid = "grey95",
+                       high = "#b36b42", midpoint = 0,
+                       limits = c(-1, 1) * max(abs(errors$error), na.rm = TRUE)) +
+  labs(fill = "Error", x = NULL, y = NULL) +
+  theme_minimal()
+```
+
+::: {.callout .caution}
+**Be careful.** Neither random nor spatial cross-validation is universally
+preferable. The relevant question is which validation tasks represent the
+conditions under which the model will be used [@BrenningSuesse2026].
+:::
+
+::: {.callout .exercise}
+**Try it yourself.** Change the number of folds or replace `dist` with a
+second predictor. How do the fold maps and error estimates change? Keep
+the validation design fixed when comparing alternative models.
+:::
+
+## 7. Fit the final model and predict across the floodplain
+
+Cross-validation assesses the learning procedure under the training and
+prediction conditions defined by the design. To produce the map, apply
+that same procedure to the complete training dataset. Reusing the model
+specification also reuses any declared preprocessing, feature selection
+and tuning procedure; these operations are fitted afresh on the full data.
+
+```{r final-fit}
+data(meuse.grid, package = "sp")
+meuse.grid$cell <- seq_len(nrow(meuse.grid))
+locations <- st_as_sf(meuse.grid, coords = c("x", "y"), crs = 28992)
+final_model <- fit_model(model, meuse, id = "site", seed = 41)
+forecast <- predict(final_model, locations, id = "cell")
+locations$log_zinc <- forecast$prediction[
+  match(as.character(locations$cell), forecast$rows$id)]
+```
+
+```{r final-map, fig.height=5, fig.cap="Natural-log zinc concentration predicted on the Meuse grid by the linear model fitted to all 155 observations."}
+xy <- st_coordinates(locations)
+map_data <- data.frame(x = xy[, 1], y = xy[, 2],
+                       log_zinc = locations$log_zinc)
+ggplot(map_data, aes(x, y, fill = log_zinc)) +
+  geom_raster() + coord_equal(expand = FALSE) +
+  scale_fill_viridis_c(name = "Predicted\nlog(zinc)") +
+  labs(x = "Easting (m)", y = "Northing (m)") +
+  theme_minimal() + theme(panel.grid = element_blank())
+```
+
+The map shows predicted concentrations on the natural-log scale. Simply
+exponentiating these values would not, in general, give conditional
+arithmetic mean concentrations in mg/kg. The held-out errors above
+assess the learning procedure, not the particular full-data fit.
+Averaging predictions from the cross-validation fits would instead define
+an ensemble prediction strategy whose performance would require its own
+appropriate assessment.
+
+## When the data have no coordinates
+
+The same workflow can estimate prediction error for an ordinary data
+frame. Omit coordinates when rows have no geographic interpretation.
+For example, use the built-in iris data to predict sepal length from
+petal length. Here random folds answer how well the fitted relation
+predicts other flowers represented by these data.
+
+```{r nonspatial, eval=TRUE}
+library(sperrorest)
+iris_design <- validation_design(iris, smp_fun = partition_cv,
+  smp_args = list(nfold = 5, seed1 = 41))
+iris_model <- model_spec(stats::lm, formula = Sepal.Length ~ Petal.Length)
+iris_run <- run_validation(iris_design, iris_model, seed = 41L)
+estimate_performance(iris_run, "rmse")$estimates[c("metric", "estimate")]
+```
+
+The reported error is in centimetres. Fold inspection and feature-space
+descriptors are still available. Spatial blocking, geographic distances
+and split maps need coordinates. With groups such as repeated samples
+from a plant, keep each group together according to the prediction question.
+
+## What have we learned?
+
+Create a validation design, specify a learning procedure, run validation
+and estimate performance. Reuse the specification to fit the final model
+and produce predictions when the procedure is ready for deployment. Separating execution from
+assessment lets us reuse held-out predictions. In a realistic spatial
+prediction application, we also need to ask whether the validation tasks
+represent the intended deployment conditions.
+
+Continue with [spatial prediction of air pollution](no2-spatial-prediction.html)
+to see how this workflow supports a national map. If you have used an
+earlier release, consult [migration from 3.x](migration.html).
+
+## References

@@ -1,0 +1,136 @@
+---
+title: "Running, monitoring and resuming spatial validation experiments"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    css: sperrorest-vignette.css
+    includes:
+      in_header: code-copy.html
+      before_body: branding-logo.html
+bibliography: Biblio.bib
+csl: apa.csl
+link-citations: true
+vignette: >
+  %\VignetteIndexEntry{Running, monitoring and resuming spatial validation experiments}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+ready <- all(vapply(c("sf", "sp", "ranger"), requireNamespace, logical(1), quietly = TRUE))
+knitr::opts_chunk$set(eval = ready, collapse = TRUE, comment = "#>")
+knitr::read_chunk("meuse-reproducible-setup.R")
+```
+
+```{r availability, echo=FALSE, eval=TRUE, results='asis'}
+if (!ready) cat("The executable example requires sf, sp and ranger.\n")
+```
+
+Suppose each fit of a spatial prediction model takes several minutes and your validation design requires hundreds of fits. You may want to inspect progress during the experiment, interrupt it at a convenient point, or continue it on another day. Keeping only an R object in memory makes these tasks unnecessarily difficult.
+
+Persistent execution saves completed prediction records incrementally to a local store. A second R session can read published results while the first session fits models. The reader does not need to hold the fitted models or interfere with the writer.
+
+We reuse the small Meuse experiment from [reproducible model validation](reproducible-spatial-validation.html). Its short runtime makes it practical to demonstrate the two roles. The deliberately imposed job budget lets us examine a partial run even on a fast computer.
+
+## Writer session — prepare and start
+
+Copy the data, design and forest chunks from that article into the
+writer session. Run those chunks before starting the store below.
+
+```{r meuse-data, include=FALSE}
+```
+
+```{r meuse-design, include=FALSE}
+```
+
+```{r meuse-forest, include=FALSE}
+```
+
+Choose a new store directory. For this example, start both R sessions in
+the same working directory and run the following path assignment in each.
+
+```{r choose-store, eval=FALSE}
+store <- file.path(getwd(), "meuse-validation")
+```
+
+```{r local-store, include=FALSE}
+store <- tempfile("meuse-validation-")
+```
+
+```{r writer}
+storage <- list(path = store, jobs = 1L, implementation = "meuse-ranger-v1")
+initial <- run_validation(design, list(Forest = forest), seed = 41L,
+  execution = list(storage = storage, budget = list(jobs = 2L)))
+```
+
+This publishes after each accepted job and stops dispatch after two.
+The implementation declaration identifies the model code and resources
+the analyst is prepared to reuse on resumption.
+
+## Reader session — inspect published results
+
+Read the latest published checkpoint from a separate R session. Keep its
+snapshot ID so you can return to this exact subset after the run finishes.
+The reader only sees what has been published to the store.
+
+```{r reader}
+library(sperrorest)
+partial <- read_validation_run(store)
+snapshot_id <- partial$storage$snapshot_id
+```
+
+Open the optional dashboard locally in this reader session. Stop Shiny
+in the reader session to return to the console.
+
+```{r monitor, eval=FALSE}
+shiny::runApp(monitor_validation(store, metrics = "rmse"), host = "127.0.0.1")
+```
+
+![Captured dashboard after a two-job dispatch budget. Two of 16 jobs have published, covering 20 of 155 held-out observations.](images/monitor-early.png)
+
+::: {.callout .caution}
+**Be careful — incomplete results can be unrepresentative.** The
+dashboard reports published results. Earlier splits can have different
+prediction difficulty from later splits, so read the retained assessment
+mass alongside any interim RMSE.
+:::
+
+A job count measures computational progress, not the fraction of independent statistical information collected. In particular, some folds contain more test observations than others. Do not stop a scientific experiment simply because its interim RMSE looks favourable. The budget in this example is an operational device, not a precision-based stopping rule.
+
+## Writer session — continue the run
+
+Resume with the same design, model specification and implementation
+declaration. The runner reuses the jobs already published and fits the
+remaining splits with their saved random streams.
+
+```{r resume}
+storage$resume <- TRUE
+complete <- run_validation(design, list(Forest = forest), seed = 41L,
+  execution = list(storage = storage))
+```
+
+The reader refreshes when a new checkpoint appears. The images document
+an actual independent reader. For the capture only, a 1.25-second
+artificial delay was added before each fit and a second job budget paused
+publication after seven jobs. The example above uses the ordinary model
+without either demonstration change.
+
+![Captured dashboard after a second budget stop. Seven of 16 jobs have published, covering 70 of 155 held-out observations.](images/monitor-partial.png)
+
+![Captured dashboard after completion. All 16 jobs have published, covering all 155 held-out observations.](images/monitor-complete.png)
+
+## Reader session — recover a historical snapshot
+
+```{r final}
+historical <- read_validation_run(store, snapshot = snapshot_id)
+print(historical)
+latest <- read_validation_run(store)
+estimate_performance(latest, "rmse")$estimates[c("estimate", "retained_mass")]
+```
+
+The historical snapshot still identifies the originally published subset.
+For an export that can be reassessed independently, see the
+[reproducibility tutorial](reproducible-spatial-validation.html)
+and @Schloegl2026.
+
+## References

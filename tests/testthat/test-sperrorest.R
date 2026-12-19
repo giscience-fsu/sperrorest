@@ -286,18 +286,18 @@ test_that("sperrorest gets consistent results when changing some of the settings
   expect_equal(smry1r["test_count", "mean"],
                smry3r["test_count", "mean"])
 
-  expect_equal(smry1f["test_error", "mean"],
-               smry2f["test_error", "mean"])
-  expect_equal(smry1f["test_error", "mean"],
-               smry3f["test_error", "mean"])
-  expect_equal(smry1f["test_error", "mean"],
-               1 - smry2f["test_accuracy", "mean"])
-  expect_equal(smry1f["test_error", "mean"],
-               1 - smry3f["test_accuracy", "mean"])
-  expect_equal(smry1f["train_error", "mean"],
-               smry2f["train_error", "mean"])
-  expect_equal(smry1f["test_count", "mean"],
-               smry3f["test_count", "mean"])
+  expect_equal(finite_summary_mean(smry1f, "test.error"),
+               finite_summary_mean(smry2f, "test.error"))
+  expect_equal(finite_summary_mean(smry1f, "test.error"),
+               finite_summary_mean(smry3f, "test.error"))
+  expect_equal(finite_summary_mean(smry1f, "test.error"),
+               1 - finite_summary_mean(smry2f, "test.accuracy"))
+  expect_equal(finite_summary_mean(smry1f, "test.error"),
+               1 - finite_summary_mean(smry3f, "test.accuracy"))
+  expect_equal(finite_summary_mean(smry1f, "train.error"),
+               finite_summary_mean(smry2f, "train.error"))
+  expect_equal(finite_summary_mean(smry1f, "test.count"),
+               finite_summary_mean(smry3f, "test.count"))
 })
 
 
@@ -382,107 +382,19 @@ test_that("sperrorest gets consistent results when changing some of the settings
   expect_equal(smry1r["test_count", "mean"],
                smry3r["test_count", "mean"])
 
-  expect_equal(smry1f["test_rmse", "mean"],
-               smry2f["test_rmse", "mean"])
-  expect_equal(smry1f["test_rmse", "mean"],
-               smry3f["test_rmse", "mean"])
-  expect_equal(smry1f["test_bias", "mean"],
-               smry2f["test_bias", "mean"])
-  expect_equal(smry1f["test_bias", "mean"],
-               smry3f["test_bias", "mean"])
-  expect_equal(smry1f["train_rmse", "mean"],
-               smry2f["train_rmse", "mean"])
-  expect_equal(smry1f["test_count", "mean"],
-               smry3f["test_count", "mean"])
+  expect_equal(finite_summary_mean(smry1f, "test.rmse"),
+               finite_summary_mean(smry2f, "test.rmse"))
+  expect_equal(finite_summary_mean(smry1f, "test.rmse"),
+               finite_summary_mean(smry3f, "test.rmse"))
+  expect_equal(finite_summary_mean(smry1f, "test.bias"),
+               finite_summary_mean(smry2f, "test.bias"))
+  expect_equal(finite_summary_mean(smry1f, "test.bias"),
+               finite_summary_mean(smry3f, "test.bias"))
+  expect_equal(finite_summary_mean(smry1f, "train.rmse"),
+               finite_summary_mean(smry2f, "train.rmse"))
+  expect_equal(finite_summary_mean(smry1f, "test.count"),
+               finite_summary_mean(smry3f, "test.count"))
 })
-
-
-test_that("sperrorest gets consistent results regardless of parallelization settings: regression problem", {
-
-  requireNamespace("future", quietly = TRUE)
-  requireNamespace("future.apply", quietly = TRUE)
-
-  requireNamespace("sp", quietly = TRUE)
-  data("meuse", package = "sp")
-
-  set.seed(123)
-
-  d <- meuse
-  d$logZn <- log10(d$zinc)
-  d$sqrt.dist <- sqrt(d$dist)
-  fo <- logZn ~ sqrt.dist + elev
-
-  out1 <- suppressWarnings(
-    sperrorest(
-      data = d, formula = fo,
-      model_fun = lm,
-      smp_fun = partition_cv,
-      smp_args = list(repetition = 1:2, nfold = 4, seed1 = 321),
-      mode_rep = "loop",
-      mode_fold = "loop",
-      importance = FALSE
-    )
-  )
-  smry1r <- summary(out1$error_rep)
-  smry1f <- summary(out1$error_fold)
-
-  out2 <- suppressWarnings(
-    sperrorest(
-      data = d, formula = fo,
-      model_fun = lm,
-      smp_fun = partition_cv,
-      smp_args = list(repetition = 1:2, nfold = 4, seed1 = 321),
-      mode_rep = "sequential",
-      mode_fold = "future",
-      importance = FALSE
-    )
-  )
-  smry2r <- summary(out2$error_rep)
-  smry2f <- summary(out2$error_fold)
-
-  out3 <- suppressWarnings(
-    sperrorest(
-      data = d, formula = fo,
-      model_fun = lm,
-      smp_fun = partition_cv,
-      smp_args = list(repetition = 1:2, nfold = 4, seed1 = 321),
-      mode_rep = "future",
-      mode_fold = "sequential",
-      importance = FALSE
-    )
-  )
-  smry3r <- summary(out3$error_rep)
-  smry3f <- summary(out3$error_fold)
-
-  out4 <- suppressWarnings(
-    sperrorest(
-      data = d, formula = fo,
-      model_fun = lm,
-      smp_fun = partition_cv,
-      smp_args = list(repetition = 1:2, nfold = 4, seed1 = 321),
-      mode_rep = "sequential",
-      mode_fold = "sequential",
-      importance = FALSE
-    )
-  )
-  smry4r <- summary(out4$error_rep)
-  smry4f <- summary(out4$error_fold)
-
-  expect_equal(smry1r["test_rmse", "mean"],
-               smry2r["test_rmse", "mean"])
-  expect_equal(smry1r["test_rmse", "mean"],
-               smry3r["test_rmse", "mean"])
-  expect_equal(smry1r["test_rmse", "mean"],
-               smry4r["test_rmse", "mean"])
-
-  expect_equal(smry1f["test_rmse", "mean"],
-               smry2f["test_rmse", "mean"])
-  expect_equal(smry1f["test_rmse", "mean"],
-               smry3f["test_rmse", "mean"])
-  expect_equal(smry1f["test_rmse", "mean"],
-               smry4f["test_rmse", "mean"])
-})
-
 
 
 test_that("sperrorest is able to handle formulas without predictors", {

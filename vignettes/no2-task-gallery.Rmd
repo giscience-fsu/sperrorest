@@ -1,0 +1,370 @@
+---
+title: "A gallery of spatial validation designs"
+subtitle: "How resampling changes the prediction tasks"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    math_method: mathml
+    css: sperrorest-vignette.css
+    includes:
+      in_header: code-copy.html
+      before_body: branding-logo.html
+bibliography: Biblio.bib
+csl: apa.csl
+link-citations: true
+vignette: >
+  %\VignetteIndexEntry{A gallery of spatial validation designs}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE, comment = "#>", fig.width = 8, fig.height = 4,
+  out.width = "100%", fig.align = "center", dpi = 120
+)
+ready <- all(vapply(c("sf", "terra", "ggplot2", "units"),
+                    requireNamespace, logical(1), quietly = TRUE))
+knitr::opts_chunk$set(eval = ready)
+```
+
+```{r availability, echo=FALSE, eval=TRUE, results='asis'}
+if (!ready) {
+  cat("This tutorial requires the optional R packages sf, terra, ggplot2 and units.\n")
+}
+```
+
+What changes when we replace random cross-validation by spatial blocks,
+leave-one-out or buffered validation? Instead of starting with model
+errors, we examine the prediction tasks themselves. This lets us compare
+validation designs before fitting a prediction model.
+
+## 1. Establish the common deployment domain
+
+The examples use the 2018 German NO₂ case study of @BrenningSuesse2026,
+with a fixed random subsample of 200 eligible monitoring sites and the
+original 2 km deployment grid. Predictor preparation follows the research
+compendium; this smaller experiment is a tutorial, not a reproduction of
+its published performance estimates. All cells in the deployment domain
+receive equal weight. See the [original preparation and attribution](https://github.com/alexanderbrenning/TWCVpaper/tree/81ae3097fdf6fde5355d5b170d7f332138b76be6/inst/data_preparation).
+The package includes the station observations and prediction grid. See
+`help("no2_stations", package = "sperrorest")` for variables and data sources.
+(For data sources, attribution and licensing information, see
+`DATA-LICENSES.md` in the installed package.)
+
+```{r data}
+library(sperrorest)
+library(sf)
+library(terra)
+library(ggplot2)
+
+data("no2_stations", package = "sperrorest")
+stations <- no2_stations
+grid <- rast(system.file("extdata", "no2_grid.tif", package = "sperrorest",
+                         mustWork = TRUE))
+predictors <- names(grid)
+
+# An additional descriptor on a compressed population scale.
+stations$log_population <- log1p(stations$pop_dens_local)
+grid$log_population <- log1p(grid$pop_dens_local)
+descriptor_names <- c(predictors, "log_population")
+```
+
+The current task constructors accept point locations. Convert the raster
+cell centres to a point view for characterization, but keep the raster
+for mapping. The deployment reference sample contains all 200 stations.
+
+```{r target}
+# Convert cell centres only for task characterization; retain the raster.
+locations <- st_as_sf(as.points(grid, na.rm = TRUE))
+locations$cell <- cellFromXY(grid, st_coordinates(locations))
+target <- deployment_task(
+  stations, locations, id = "site", newid = "cell",
+  predictors = descriptor_names
+)
+```
+```{r descriptors}
+describe <- function(object, neighbours = characterize_tasks(object, descriptor_neighbours)) {
+  object <- attach_task_descriptors(
+    object, "distance", neighbours
+  )
+  attach_task_descriptors(
+    object, "environment",
+    characterize_tasks(object, descriptor_predictors,
+                       list(columns = descriptor_names))
+  )
+}
+target_neighbours <- characterize_tasks(target, descriptor_neighbours)
+target <- describe(target, target_neighbours)
+```
+
+## 2. Generate alternative validation tasks
+
+Random folds distribute held-out stations throughout the network. In
+**leave-one-block-out (LOBO) CV**, we hold out one geographically compact
+block at a time. Here the ten blocks are k-means clusters of station
+coordinates rather than rectangular grid cells [@Brenning2012].
+
+```{r folds}
+designs <- list(
+  "Random k-fold" = validation_design(
+    stations, id = "site", predictors = descriptor_names,
+    smp_fun = partition_cv, smp_args = list(nfold = 10, seed1 = 417)
+  ),
+  "LOBO CV" = validation_design(
+    stations, id = "site", predictors = descriptor_names,
+    smp_fun = partition_kmeans, smp_args = list(nfold = 10, seed1 = 417)
+  )
+)
+```
+
+Leave-one-out (LOO) uses all other stations as potential training data.
+Buffered LOO removes nearby stations as well. In buffered leave-many-out
+(LMO), several stations are held out together and the training set excludes
+the union of their buffers.
+
+![Schematic of buffered LOO and LMO. In LOO, one held-out site has one guard zone. In LMO, the guards surround a group and exclude observations inside any circle. The isolated test site illustrates an empty guard.](images/concept-buffered-designs.png)
+
+```{r loo}
+designs[["LOO"]] <- buffered_loo_design(
+  stations, id = "site", buffer_m = 0, predictors = descriptor_names
+)
+```
+
+### Adapt the radius to deployment conditions
+
+Why choose a single buffer radius when the map contains both densely and sparsely monitored areas? Target-informed buffering uses the distribution of nearest-training distances at deployment to assign desired prediction distances to the validation sites. For LOO, it selects an attainable distance as close as possible to the assigned target; for LMO, it selects one common exclusion radius per group to approximate the assigned distances jointly. The groups share a fitted model, reducing the number of fits relative to LOO.
+
+The guard radius specifies which stations to exclude. The realized distance
+also depends on where the retained stations lie and, for LMO, on the union
+of the guards. The defaults retain at least 80% of the stations for
+target-buffered LOO (160 here) and 70% for target-buffered LMO (140 here).
+A smaller minimum may bring distances closer to deployment at the expense of
+training a model on fewer observations than it would have at deployment.
+
+```{r adaptive-designs}
+designs[["Target-buffered LOO"]] <- target_buffered_loo_design(
+  stations, target, id = "site", seed = 417, predictors = descriptor_names
+)
+designs[["Target-buffered LMO"]] <- target_buffered_lmo_design(
+  stations, target, id = "site", group_size = 5, group_seed = 417,
+  seed = 417, predictors = descriptor_names
+)
+```
+
+By default, target-buffered LOO adds one ordinary LOO repetition. Here one
+buffered repetition and one ordinary repetition yield 400 tasks and would
+require 400 fits per learner. The ordinary tasks add short-distance
+prediction conditions, which may help cover the deployment distribution.
+This does not guarantee closer unweighted alignment. Set
+`include_unbuffered = FALSE` to use only the buffered tasks.
+
+The optional CAST integration provides k-fold nearest-neighbour distance
+matching (kNNDM) [@Linnenbrink2024]. CAST's default `maxp = 0.5` limits the
+fraction held out in the largest fold. Even with ten folds, one fold can
+leave about half the stations for training. Check the realized training
+sizes since fitting to substantially fewer stations can affect how the
+validation results relate to the full-data model.
+
+```{r cast}
+if (requireNamespace("CAST", quietly = TRUE) &&
+    packageVersion("CAST") >= "1.0.3") {
+  designs[["kNNDM"]] <- knndm_design(
+    stations, target, id = "site", seed = 417, predictors = descriptor_names,
+    cast_args = list(k = 10), allow_fallback = FALSE
+  )
+}
+```
+
+## 3. Gallery: what happens to the training set?
+
+Compare one split per design. The two buffered examples show different
+ways the guard can affect the training set. Dashed circles mark the
+assigned exclusion radii. The realized prediction distance is measured
+from each held-out site to its nearest retained training station.
+Blue sites are used for fitting, orange triangles are held out, and grey
+sites are excluded.
+
+```{r split-maps, fig.height=7.5, fig.cap="Selected validation splits with common map extent and coordinate scaling. The dashed circles show assigned buffer radii around the held-out stations."}
+illustrated <- c("Random k-fold" = 1, "LOBO CV" = 2, "LOO" = 1,
+  "Target-buffered LOO" = 131, "Target-buffered LMO" = 39, "kNNDM" = 7)
+plot_validation_split(designs, split = illustrated[names(designs)], guard_zones = TRUE) +
+  facet_wrap(~ design, ncol = 3)
+```
+
+Unbuffered LOO holds out one station and retains all 199 others. The
+illustrated target-buffered LOO split excludes 35 other stations within
+its 67 km guard. The target-buffered LMO split uses one common radius for
+its five held-out stations. A circle in a sparsely monitored area can be
+empty. A station outside one circle can be excluded by another.
+The distributions below use all splits, including a repeated LMO design introduced next.
+
+## 4. Repeat a target-buffered design
+
+A balanced repetition holds out every monitoring station once again, but
+changes the training context. With five repetitions, target-buffered LMO
+produces 1,000 tasks from the same 200 observed cases, requiring 200 fits
+if an outcome model is assessed. The pooled quantile assignment samples
+the target-distance distribution more finely; it does not guarantee
+that the assigned distances are attainable in the monitoring network.
+
+```{r repeated-lmo}
+designs[["Target-buffered LMO (5 repeats)"]] <- target_buffered_lmo_design(
+  stations, target, id = "site", group_size = 5, group_seed = 417,
+  seed = 417, predictors = descriptor_names,
+  repetition = 5L
+)
+```
+
+We use five repetitions here as a practical teaching example, not a
+universal recommendation. Some repeated tasks can have identical retained
+training sets, particularly with LOO. They remain distinct task occurrences;
+repeated fitting can also sample variability of stochastic learners.
+
+## 5. Gallery: marginal task distributions
+
+How far is a prediction location from the nearest training station?
+And how populated is its surrounding environment? The left column shows
+prediction distances; the right shows local population counts on a
+logarithmic scale. The dashed blue reference is the same deployment population
+in every row.
+
+```{r compare}
+designs <- lapply(designs, describe)
+comparisons <- lapply(designs, diagnose_shift, deployment = target,
+                      descriptors = c("distance", "environment"))
+```
+
+```{r marginal-grid, fig.height=12, fig.cap="Marginal task densities. Rows are validation designs; columns are prediction distance and log-transformed local population count. Each descriptor uses common axes and bandwidth across designs."}
+fields <- c("nn_1_m", "log_population")
+density_plot <- plot_shift(comparisons, fields, type = "density", by_design = TRUE,
+  labels = c(nn_1_m = "Prediction distance (km)",
+             log_population = "log(1 + local population count)")) +
+  theme_minimal() + theme(legend.position = "bottom")
+
+# Convert the density and its horizontal coordinate together.
+rescale_distance <- function(d) {
+  if (!is.data.frame(d)) return(d)
+  selected <- if ("column" %in% names(d)) d$column == "nn_1_m" else
+    grepl("Prediction distance (km)", d$panel, fixed = TRUE)
+  d$x[selected] <- d$x[selected] / 1000
+  d$value[selected] <- d$value[selected] * 1000
+  d
+}
+density_plot$data <- rescale_distance(density_plot$data)
+for (i in seq_along(density_plot$layers)) {
+  density_plot$layers[[i]]$data <- rescale_distance(density_plot$layers[[i]]$data)
+}
+panel_names <- levels(density_plot$data$panel)
+strip_names <- setNames(sub("\\n.*$", "", panel_names), panel_names)
+strip_names[seq(2, length(panel_names), by = 2)] <- ""
+strip_names[1:2] <- panel_names[1:2]
+strip_names[2] <- sub("^.*\\n", "", strip_names[2])
+density_plot + facet_wrap(~ panel, ncol = 2, scales = "free",
+  labeller = as_labeller(strip_names))
+```
+
+Gaussian smoothing can extend below zero; the discrepancies below use
+unsmoothed empirical distributions. For balanced designs that hold out each station equally often, the
+unweighted marginal distribution of static station predictors is unchanged.
+This remains true across complete repetitions: each station contributes
+$R$ of $200R$ tasks. Training-dependent descriptors and their joint
+distributions with static predictors can nevertheless change.
+
+## 6. Gallery: joint task distributions
+
+Two tasks at the same prediction distance can occur in very different
+environments. We compare distance jointly with the logarithmically compressed local population
+index. These panels use one density colour scale and the same bandwidths,
+so density heights can be compared across panels. The smoothed densities
+can extend beyond the physically meaningful range.
+
+```{r joint, message=FALSE, fig.height=8, fig.cap="Joint distributions of nearest-neighbour distance and log(1 + local population count). All panels use common scales and smoothing."}
+joint_plot <- plot_shift_bivariate(
+  comparisons, c("nn_1_m", "log_population")
+) + facet_wrap(~ series, ncol = 3,
+               labeller = labeller(series = function(x) sub(" / base$", "", x))) +
+  scale_x_continuous(breaks = c(0, 100, 200)) +
+  labs(x = "Nearest training station (km)", y = "log(1 + local population count)") +
+  theme_minimal()
+joint_plot$data$x <- joint_plot$data$x / 1000
+joint_plot$data$density <- joint_plot$data$density * 1000
+joint_plot
+```
+
+::: {.callout}
+**Key concept — matching one margin is not matching the joint distribution.**
+Resampling changes the training sets, but when each station is held out
+equally often with equal task mass it does not change the marginal environmental
+distribution of the test locations. Distance matching alone cannot
+correct that difference.
+:::
+
+## 7. Compare the designs quantitatively
+
+The Wasserstein distance is the mean absolute difference between the
+quantile functions of two univariate distributions [@Vallender1974].
+For prediction distance we express it in kilometres; for log population
+it is in log-count units. Compare bars within each panel, not their lengths
+across descriptors with different units.
+
+```{r distance-summary, fig.cap="Marginal Wasserstein mismatch by validation design. Smaller values indicate closer agreement; the two panels have different units."}
+summary <- do.call(rbind, Map(function(x, name) {
+  rows <- subset(x$marginal, column %in% fields & solution == "base")
+  data.frame(design = name, column = rows$column,
+             mismatch = rows$wasserstein,
+             deployment_mean = rows$deployment_mean)
+}, comparisons, names(comparisons)))
+summary$mismatch[summary$column == "nn_1_m"] <-
+  summary$mismatch[summary$column == "nn_1_m"] / 1000
+summary$descriptor <- factor(summary$column, levels = fields,
+  labels = c("Prediction distance (km)", "log(1 + population)"))
+summary$design <- factor(summary$design, levels = rev(names(comparisons)))
+ggplot(summary, aes(mismatch, design)) +
+  geom_col(fill = "#CF4141", width = .65) +
+  facet_wrap(~ descriptor, nrow = 1, scales = "free_x") +
+  labs(x = "Wasserstein distance", y = NULL) + theme_minimal()
+```
+
+Random k-fold and unbuffered LOO typically predict closer to training
+stations than deployment does. LOBO CV goes in the opposite direction
+and has the largest distance mismatch (63.41 km). Target-informed
+buffering reduces the mismatch to 5.15 km for LOO with the ordinary
+repetition included, and to 6.54 km for LMO. Five LMO repetitions reduce
+it further to 3.94 km. With CAST available,
+kNNDM gives the closest distance match (2.86 km) in this comparison.
+The log-population discrepancy is the same for every design
+(2.61 log-count units). The joint panels show why a closer distance
+match can still leave deployment's less populated settings poorly represented.
+
+### What does repetition improve?
+
+Using deployment-defined quintiles for distance and log local population
+count, 21.42% of deployment mass lies in joint cells without a validation
+task in buffered LOO alone. Adding the ordinary repetition reduces this
+to 18.69%, while joint total variation remains 0.680. The added short-distance
+tasks widen support without substantially changing joint alignment.
+
+The single LMO repetition leaves 21.42% of
+deployment mass in joint cells without a validation task. Five repetitions
+reduce this fraction to 14.00%. Default marginal calibration increased
+case-level Kish ESS only from 25.81
+to 27.25 with five repetitions; joint total variation after calibration
+increased from 0.2792 to 0.2935. These comparisons use the same fixed
+seed configuration and no outcome-model fits. They illustrate diminishing
+returns imposed by sampling geometry and environmental imbalance, rather
+than an optimal number of repetitions.
+
+Which design would you choose? If distance matching were the only objective, kNNDM would be attractive in this example. If fitting a model is costly, LMO offers a compromise between alignment and the number of fits. Neither choice resolves the environmental mismatch. The relevant decision is therefore not a universal ranking of resampling methods, but which combination of design, training size and remaining mismatch is acceptable for the application. For a numerical comparison of joint mismatch, see `?diagnose_shift_multivariate`.
+
+::: {.callout .exercise}
+**Try it yourself.** Change the minimum training size for target-informed
+buffering. How does the distance distribution change? Does the
+environmental marginal distribution change as well?
+:::
+
+The [next tutorial](no2-task-shift.html) explores environmental mismatch
+in more detail. [Target-oriented weighting](no2-target-weighting.html) offers a
+complementary way of changing the relative importance of validation tasks.
+
+## References

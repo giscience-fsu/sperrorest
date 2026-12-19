@@ -1,0 +1,129 @@
+---
+title: "Using caret with sperrorest"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    css: sperrorest-vignette.css
+    includes:
+      in_header: code-copy.html
+      before_body: branding-logo.html
+bibliography: Biblio.bib
+csl: apa.csl
+link-citations: true
+vignette: >
+  %\VignetteIndexEntry{Using caret with sperrorest}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+packages <- c("sp", "ggplot2", "caret", "rpart")
+ready <- all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))
+knitr::opts_chunk$set(eval = ready, collapse = TRUE, comment = "#>",
+  fig.width = 7.5, fig.height = 4, fig.align = "center", out.width = "100%", dpi = 120)
+```
+
+```{r availability, echo=FALSE, eval=TRUE, results='asis'}
+if (!ready) cat("Optional packages needed for this example:", paste(packages, collapse = ", "), "\n")
+```
+
+How much should a regression tree be pruned before predicting soil zinc
+in a new area? Use caret to choose the tree complexity inside each
+training region while sperrorest holds out separate geographical blocks
+for assessment [@Kuhn2008; @VarmaSimon2006].
+
+A large tree can describe the training observations closely but may generalize poorly to a new area. Pruning controls that complexity. The question here is not which pruning parameter gives the lowest error on the outer blocks, but how well a procedure that chooses its pruning parameter from training data predicts those blocks. caret performs this selection; sperrorest provides the independent outer assessment.
+
+## Assemble the data and learner
+
+Use the 155 Meuse soil samples and their original identifiers. The study
+measured zinc in the Meuse floodplain [@RikkenVanRijn1993].
+
+```{r data}
+library(sperrorest)
+data("meuse", package = "sp", envir = environment())
+meuse$site <- rownames(meuse)
+library(ggplot2)
+```
+
+Inside each outer training set, split the observations into western
+and eastern halves. caret trains on one half and assesses on the other,
+then reverses their roles. It uses inner RMSE to choose the pruning
+parameter `cp` and fits the selected tree to the full outer training set.
+
+```{r inner-blocks}
+inner_test <- function(data) {
+  west <- head(order(data$x), nrow(data) %/% 2L)
+  list(west = west, east = setdiff(seq_len(nrow(data)), west))
+}
+```
+
+```{r caret-learner}
+fields <- c("dist", "elev", "ffreq")
+spec <- model_spec(function(data) {
+  test <- inner_test(data)
+  train <- setNames(rev(test), names(test))
+  caret::train(data[fields], data$zinc, method = "rpart", metric = "RMSE",
+    tuneGrid = data.frame(cp = c(.001, .03, .10)),
+    trControl = caret::trainControl(method = "cv", index = train, indexOut = test,
+                                   allowParallel = FALSE))
+}, response = "zinc", packages = c("caret", "rpart"),
+pred_fun = function(object, newdata) stats::predict(object, newdata[fields]))
+```
+
+The function supplied to `model_spec()` receives a different outer training table on every fit. It creates the inner partitions from that table, passes their row positions to caret, and returns the selected fitted tree. The prediction callback only needs that fitted object and the predictors for the held-out sites. This pattern also works for other caret models with suitable training controls.
+
+## Assess predictions in held-out blocks
+
+Build three leave-one-block-out (LOBO) folds from the site coordinates.
+sperrorest supplies one outer training sample at a time to the model.
+
+```{r design}
+design <- validation_design(meuse, c("x", "y"), id = "site", crs = 28992,
+  smp_fun = partition_kmeans, smp_args = list(nfold = 3L, seed1 = 41L))
+```
+
+```{r validation}
+run <- run_validation(design, spec, seed = 41L)
+score <- estimate_performance(run, "rmse")
+held_out <- prediction_table(run)$tasks
+```
+
+Plot zinc predictions against measured concentrations at the outer held-out
+sites. Departures from the diagonal identify the larger prediction errors.
+
+```{r prediction-errors, fig.cap="Held-out Meuse zinc concentrations and predictions. The dashed line marks perfect agreement."}
+ggplot(held_out, aes(observed, prediction)) +
+  geom_abline(colour = "grey50", linetype = "dashed") +
+  geom_point(colour = "#1655C4", alpha = .75) + coord_equal() +
+  labs(x = "Observed zinc (mg/kg)", y = "Predicted zinc (mg/kg)") +
+  theme_minimal()
+```
+
+The pooled outer RMSE is `r if (ready) sprintf("%.0f mg/kg", score$estimates$estimate) else "calculated above"`.
+The horizontal bands reflect the tree's leaf means. Several of the
+highest measured concentrations are underestimated.
+
+::: {.callout}
+**Key concept — assess the model-building procedure.** The outer RMSE
+includes the effect of choosing `cp` anew in each block. Assessing the
+same inner predictions that selected `cp` would answer a different
+question.
+:::
+
+See the [caret guide](https://topepo.github.io/caret/) for training
+options and `?import_caret` for existing external predictions.
+
+## From validation to final fitting
+
+For deployment, call `fit_model()` on the same model specification and the
+complete training dataset. The declared inner resampling, preprocessing
+and tuning procedure is executed afresh, not replaced by a configuration
+selected in an arbitrary outer fold. The validation scores concern the
+learning procedure under the outer design.
+
+See also the [mlr3 interoperability tutorial](mlr3-interoperability.html)
+and the [tidymodels interoperability tutorial](tidymodels-interoperability.html) for the
+same separation of inner learning and outer assessment.
+
+## References

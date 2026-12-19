@@ -1,7 +1,7 @@
 Type: Package
 Package: sperrorest
-Title: Perform Spatial Error Estimation and Variable Importance Assessment
-Version: 3.0.5
+Title: Spatial and Deployment-Oriented Model Validation
+Version: 4.0.0
 Authors@R: 
     c(person(given = "Alexander",
              family = "Brenning",
@@ -10,7 +10,7 @@ Authors@R:
              comment = c(ORCID = "0000-0001-6640-679X")),
       person(given = "Patrick",
              family = "Schratz",
-             role = "aut",
+             role = "ctb",
              email = "patrick.schratz@gmail.com",
              comment = c(ORCID = "0000-0003-0748-6624")),
       person(given = "Tobias",
@@ -18,38 +18,77 @@ Authors@R:
              role = "ctb",
              email = "herrmann.tobias89@gmail.com",
              comment = c(ORCID = "0000-0001-9768-0708")))
-Description: Implements spatial error estimation and
-    permutation-based variable importance measures for predictive models
-    using spatial cross-validation and spatial block bootstrap.
+Description: Estimates predictive performance using spatial and nonspatial
+    validation designs. Characterizes prediction tasks and diagnoses differences
+    between validation and deployment populations. Supports target-informed
+    spatial resampling, calibration and density-ratio assessment weighting,
+    weight regularization, and adjustment of selected validation metrics for
+    measurement error and spatial change of support. Reusable point and
+    probabilistic predictions enable post-hoc assessment without refitting.
+    Supports external learner workflows, persistent execution, monitoring,
+    provenance and archival reassessment. The legacy interface retains spatial
+    cross-validation, block bootstrap and permutation-based variable importance.
+    See Brenning (2012) <doi:10.1109/IGARSS.2012.6352393> and Brenning and
+    Suesse (2026) <doi:10.48550/arXiv.2603.29981>,
+    <doi:10.2139/ssrn.7477848>.
 License: GPL-3
+Copyright: See inst/extdata/DATA-LICENSES.md for third-party
+    teaching data attribution and reuse conditions.
 URL: https://giscience-fsu.github.io/sperrorest/,
     https://github.com/giscience-fsu/sperrorest
 BugReports: https://github.com/giscience-fsu/sperrorest/issues
 Depends:
-    R (>= 2.10)
+    R (>= 4.1)
 Imports:
+    digest,
+    jsonlite,
     dplyr,
     future,
     future.apply,
     graphics,
+    parallel,
     ROCR,
     stats,
     stringr
 Suggests:
+    caret,
+    CAST (>= 1.0.3),
+    ggplot2,
+    glmnet,
+    hardhat,
     knitr,
     MASS,
+    mgcv,
+    mlr3 (>= 1.2.0),
+    mlr3filters,
+    mlr3learners,
+    mlr3pipelines,
+    mlr3tuning,
     nnet,
-    parallel,
+    parsnip,
+    paradox,
+    pkgload,
     ranger,
+    recipes,
     rmarkdown,
     rpart,
+    rsample,
+    s2,
+    sf,
+    shiny,
     sp,
-    testthat
+    terra,
+    testthat (>= 3.2.0),
+    tibble,
+    tune,
+    units,
+    withr,
+    workflows,
+    yardstick
 VignetteBuilder: 
     knitr
 ByteCompile: true
 Encoding: UTF-8
 LazyData: true
-LazyLoad: yes
 Roxygen: list(markdown = TRUE)
-RoxygenNote: 7.2.0
+RoxygenNote: 7.3.2

@@ -1,0 +1,351 @@
+---
+title: "Target-oriented weighting of spatial validation"
+subtitle: "From task-distribution alignment to performance estimates"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    math_method: mathml
+    css: sperrorest-vignette.css
+    includes:
+      in_header: code-copy.html
+      before_body: branding-logo.html
+bibliography: Biblio.bib
+csl: apa.csl
+link-citations: true
+vignette: >
+  %\VignetteIndexEntry{Target-oriented weighting of spatial validation}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE, comment = "#>", fig.width = 8, fig.height = 4,
+  out.width = "100%", fig.align = "center", dpi = 120
+)
+ready <- all(vapply(c("sf", "terra", "ggplot2", "units", "glmnet"),
+                    requireNamespace, logical(1), quietly = TRUE))
+knitr::opts_chunk$set(eval = ready)
+```
+
+```{r availability, echo=FALSE, eval=TRUE, results='asis'}
+if (!ready) {
+  cat("This tutorial requires the optional R packages sf, terra, ggplot2, units and glmnet.\n")
+}
+```
+
+Suppose a national air-pollution map covers mainly rural areas, but most of the available monitoring stations are in towns. An average of the held-out station errors answers a useful question about the monitoring network. It need not answer the question a map user is asking: how accurate are predictions across the country?
+
+In the [diagnostic tutorial](no2-task-shift.html) we examined this mismatch without fitting a model. Here we try to make the assessment population more representative of the deployment population by weighting the existing validation tasks. The distinction from weighted model fitting is fundamental: we do not change the learner, its training data or its fitted predictions.
+
+## 1. Define the two task populations
+
+The examples use the 2018 German NO₂ case study of @BrenningSuesse2026,
+with a fixed random subsample of 200 eligible monitoring sites and the
+original 2 km deployment grid. Predictor preparation follows the research
+compendium; this smaller experiment is a tutorial, not a reproduction of
+its published performance estimates. All cells in the deployment domain
+receive equal weight. See the [original preparation and attribution](https://github.com/alexanderbrenning/TWCVpaper/tree/81ae3097fdf6fde5355d5b170d7f332138b76be6/inst/data_preparation).
+The package includes the station observations and prediction grid. See
+`help("no2_stations", package = "sperrorest")` for variables and data sources.
+(For data sources, attribution and licensing information, see
+`DATA-LICENSES.md` in the installed package.)
+
+```{r data}
+library(sperrorest)
+library(sf)
+library(terra)
+library(ggplot2)
+
+data("no2_stations", package = "sperrorest")
+stations <- no2_stations
+grid <- rast(system.file("extdata", "no2_grid.tif", package = "sperrorest",
+                         mustWork = TRUE))
+predictors <- names(grid)
+
+# An additional descriptor on a compressed population scale.
+stations$log_population <- log1p(stations$pop_dens_local)
+grid$log_population <- log1p(grid$pop_dens_local)
+descriptor_names <- "log_population"
+```
+```{r target}
+# Convert cell centres only for task characterization; retain the raster.
+locations <- st_as_sf(as.points(grid, na.rm = TRUE))
+locations$cell <- cellFromXY(grid, st_coordinates(locations))
+target <- deployment_task(
+  stations, locations, id = "site", newid = "cell",
+  predictors = descriptor_names
+)
+```
+
+We start with **target-informed buffered leave-many-out (LMO) CV**.
+The preceding gallery showed how it adapts the training geometry to the
+prediction distances encountered at deployment. We use groups of five sites
+and retain at least 150 training observations in this experiment.
+
+```{r design}
+design <- target_buffered_lmo_design(
+  stations, target, id = "site", group_size = 5, group_seed = 417,
+  min_train = 150L, seed = 417, predictors = descriptor_names
+)
+```
+
+## 2. Describe the prediction tasks
+
+A **task descriptor** is a measurable characteristic of a prediction
+problem. We use both distance to the closest training observation and
+the predictor values at the location of interest. Unlike prediction
+errors, these descriptors are available at deployment locations too.
+
+```{r descriptors}
+describe <- function(object) {
+  object <- attach_task_descriptors(
+    object, "distance", characterize_tasks(object, descriptor_neighbours)
+  )
+  attach_task_descriptors(
+    object, "environment",
+    characterize_tasks(object, descriptor_predictors,
+                       list(columns = descriptor_names))
+  )
+}
+target <- describe(target)
+```
+
+```{r validation-descriptors}
+validation <- describe(design)
+shift <- diagnose_shift(validation, target,
+                        descriptors = c("distance", "environment"))
+```
+
+We use only the selected LMO design for outcome-model fitting. The comparison with random ten-fold CV is available in the gallery.
+
+The [design gallery](no2-task-gallery.html) shows how the target-informed
+design narrows the distance mismatch. The same monitoring sites still
+represent more populated settings than the deployment grid.
+
+## 3. Fit target-oriented weights
+
+Let $T$ describe a prediction task. Target-oriented weighting changes the
+relative importance of validation tasks so that their descriptor distribution
+better resembles deployment [@BrenningSuesse2026]. Consider a validation
+sample with too many cropland tasks and too few grassland tasks. For one
+categorical descriptor with positive validation support, divide each
+deployment class proportion by its validation proportion. For example,
+a grassland task receives four times its original assessment mass.
+The multipliers average one under the original 60%, 30% and 10% mix.
+
+![Exact alignment of a single land-cover descriptor. Class multipliers change the share of assessment mass contributed by existing tasks. The model, observations and predictions stay the same. Segment lengths represent class mass, not individual weights.](images/concept-target-weighting.png)
+
+Exact matching is possible in this simple example. With several
+descriptors, matching individual distributions does not guarantee
+joint alignment. For NO₂, we use nearest-training distance and log
+population as task descriptors. The outcome model still uses its five
+original predictors.
+
+```{r calibration}
+fields <- c("nn_1_m", "log_population")
+calibration <- weight_calibration(
+  shift, features = setNames(rep("quantile", 2), fields),
+  n_intervals = 3
+)
+```
+
+Calibration applies the survey-sampling idea of matching known population
+summaries to the deployment tasks [@DevilleSarndal1992]. Here it balances
+marginal target-quantile intervals. Three intervals
+are a deliberately simple starting point for 200 stations. Empty target
+intervals in validation or incompatible constraints can make calibration
+infeasible; successful balancing is not a guarantee of joint alignment.
+
+An alternative is to estimate the density ratio using a classifier that
+distinguishes deployment tasks from validation tasks [@Sugiyama2007].
+For a classifier with balanced domain priors, the odds of deployment
+membership estimate the ratio of deployment to validation densities [@Bickel2009].
+
+```{r ratio}
+ratio <- weight_density_ratio(
+  shift, features = fields, classifier = "glmnet",
+  estimation = "cross_fitted", folds = 5, seed = 417
+)
+```
+
+Cross-fitting predicts each task using a classifier that was not fitted to
+that task. The package accounts for the effective fitting priors. This
+example uses ridge logistic regression, with the penalty chosen by grouped
+inner cross-validation on the domain labels. Ridge limits the influence
+of very steep changes in the fitted odds.
+
+```{r weight-solutions}
+solutions <- list(Calibration = calibration, `Ridge density ratio` = ratio)
+```
+
+Both methods produced weights for these tasks. Check the returned
+status when adapting the example. Empty validation intervals can make
+calibration infeasible, and poorly overlapping domains can make ratio
+weights unstable.
+
+Ordinary logistic regression is the package default. In this example
+it gave one sparsely represented station 75% of the assessment mass.
+Broad reliability bins obscured how strongly the predicted probabilities
+overstated deployment frequency near one. We use ridge here because it
+improved balance and reduced concentration on these tasks. The
+[regularization article](no2-weight-regularization.html) compares the two
+classifiers across more descriptors.
+
+For either method, let $p_i$ denote the original normalized validation mass, $w_i$ the relative multiplier, and $q_i=p_iw_i$ the resulting normalized mass. The multipliers are normalized so that $\sum_i p_iw_i=1$. For a squared prediction error $e_i^2$, the ordinary MSE is $\sum_i p_i e_i^2$ and the weighted MSE is $\sum_i q_i e_i^2$. The RMSE is the square root of the corresponding MSE. This is the mechanism by which changing the distribution of tasks changes the performance estimate.
+
+## 4. Which tasks receive more weight?
+
+Compare the actual mean-one weight multipliers of the two methods on the
+same validation locations. A log multiplier of zero means no change in
+relative weight; positive values increase it. Calibration weights need
+not follow a smooth function of the descriptors.
+
+```{r weight-space, fig.cap="Normalized weight multipliers for calibration and density-ratio weighting, on a shared log colour scale. Crosses denote zero weights."}
+weight_points <- do.call(rbind, lapply(names(solutions), function(method) {
+  weights <- solutions[[method]]$weights
+  d <- merge(weights, shift$values$validation[, c("task_id", fields)],
+             by = "task_id")
+  d$method <- method
+  d
+}))
+positive <- subset(weight_points, eligible & multiplier > 0)
+zero <- subset(weight_points, eligible & multiplier == 0)
+ggplot(positive, aes(nn_1_m / 1000, log_population,
+                     fill = log(multiplier))) +
+  geom_point(shape = 21, size = 1.8, stroke = .2, colour = "grey45") +
+  geom_point(data = zero, aes(nn_1_m / 1000, log_population),
+             inherit.aes = FALSE, shape = 4, colour = "grey35") +
+  facet_wrap(~ method) +
+  scale_fill_gradient2(low = "#3979b5", high = "#b36b42", midpoint = 0) +
+  labs(x = "Prediction distance (km)", y = "log(1 + local population count)",
+       fill = "Log multiplier") + theme_minimal()
+```
+
+::: {.callout .caution}
+**Be careful — overlap.** Extreme ratios can indicate little validation
+support in environments that matter at deployment. Weighting cannot create
+observations in missing environments, and a fitted classifier does not prove
+that overlap exists.
+:::
+
+## 5. Inspect alignment and weight concentration
+
+Compare the weighted task distributions with the deployment distribution.
+
+```{r weighted-diagnostics}
+weighted <- diagnose_shift(validation, target,
+  descriptors = c("distance", "environment"), weights = solutions)
+```
+
+```{r weighted-densities, fig.cap="Marginal task densities before and after weighting. The deployment reference is unchanged."}
+density_plot <- plot_shift(weighted, fields, type = "density",
+  labels = c(nn_1_m = "Prediction distance (km)",
+             log_population = "log(1 + local population count)")) + theme_minimal() +
+  theme(legend.position = "bottom")
+
+# Convert the density and its horizontal coordinate together.
+rescale_distance <- function(d) {
+  if (!is.data.frame(d)) return(d)
+  selected <- if ("column" %in% names(d)) d$column == "nn_1_m" else
+    grepl("Prediction distance (km)", d$panel, fixed = TRUE)
+  d$x[selected] <- d$x[selected] / 1000
+  d$value[selected] <- d$value[selected] * 1000
+  d
+}
+density_plot$data <- rescale_distance(density_plot$data)
+for (i in seq_along(density_plot$layers)) {
+  density_plot$layers[[i]]$data <- rescale_distance(density_plot$layers[[i]]$data)
+}
+density_plot
+```
+
+```{r weight-summary}
+concentration <- subset(weighted$weight_summary, type == "final_mass")
+knitr::kable(concentration[, c("solution", "kish_ess", "observation_kish_ess",
+  "max_share", "observation_max_share")], digits = 3, row.names = FALSE,
+  col.names = c("Solution", "Task ESS", "Case ESS", "Max. task share", "Max. case share"))
+```
+
+Kish effective sample size is $1 / \sum_i q_i^2$ for normalized assessment
+masses $q_i$ [@Kish1992]. It describes unequal-weight concentration, not
+statistical independence of spatial validation errors. The largest mass
+share complements ESS by showing the influence of a single task. For repeated designs, sum the task masses within each observed case before calculating case-level ESS: $1 / \sum_j Q_j^2$, where $Q_j$ is the total mass of case $j$. Neither ESS measures statistical independence. With one task per case, as here, the diagnostics coincide.
+
+Both methods reduced the marginal discrepancies in this example.
+Calibration reached an ESS of 29.8 and ridge reached 7.0. Ridge still
+gives one station about a third of the assessment mass. Even with
+penalization, this estimate depends heavily on a few tasks.
+
+If the two methods improve the descriptor match but give different concentrations, we have a substantive decision to make. A close match achieved almost entirely through a single station is weak evidence about the target population. Inspect both aspects before using either weighted score in a scientific conclusion.
+
+## 6. A simple shrinkage example
+
+Weights can become concentrated when some deployment conditions are poorly
+represented in validation. **Shrinkage** blends the normalized weighted
+masses $q_i$ with the base masses $p_i$:
+
+$$q_i(\lambda)=(1-\lambda)q_i+\lambda p_i.$$
+
+We illustrate the same shrinkage of 0.2 for both methods. This gives
+more influence to the unweighted validation population. It raises Kish
+ESS to 42.9 for calibration and about 10.7 for ridge. The most
+influential task still carries about 27% of the ridge assessment mass.
+
+```{r shrinkage}
+shrunk <- lapply(solutions, regularize_weights, method = "shrinkage", lambda = .2)
+names(shrunk) <- paste(names(solutions), "(shrinkage 0.2)")
+```
+
+The [regularization and higher-dimensional descriptors article](no2-weight-regularization.html)
+examines this trade-off systematically, including penalized density-ratio
+models and truncation.
+
+## 7. Reassess the same predictions
+
+Fit the linear model once and apply the different assessment masses to
+its held-out predictions.
+
+```{r fit-model}
+model <- model_spec(lm, formula = reformulate(predictors, response = "z"))
+run <- run_validation(validation, model, response = "z", seed = 41)
+```
+
+We use the planned descriptor context for these complete-data linear
+fits. The response and predictors are complete, and each linear fit uses
+all the planned training sites.
+
+```{r performance, fig.cap="RMSE under ordinary and target-oriented assessment. Each bar uses the same held-out model predictions but a different assessment population."}
+assessment_weights <- c(solutions, shrunk)
+score <- estimate_performance(run, "rmse", weights = assessment_weights,
+                              compatibility = "assumed")
+score_plot <- score$estimates
+score_plot$solution <- factor(score_plot$solution, levels = rev(c("unweighted",
+  "Calibration", "Calibration (shrinkage 0.2)", "Ridge density ratio",
+  "Ridge density ratio (shrinkage 0.2)")))
+ggplot(score_plot, aes(solution, estimate)) +
+  geom_col(aes(fill = solution), width = .65) +
+  scale_fill_manual(values = c(unweighted = "#CF4141", Calibration = "#26947E",
+    `Ridge density ratio` = "#8652AD",
+    `Calibration (shrinkage 0.2)` = "#26947E",
+    `Ridge density ratio (shrinkage 0.2)` = "#8652AD"), guide = "none") + coord_flip() +
+  labs(x = NULL, y = expression(RMSE~(mu*g/m^3))) + theme_minimal()
+```
+
+```{r interpret-rmse, echo=FALSE, results='asis'}
+rmse <- setNames(score$estimates$estimate, score$estimates$solution)
+cat(sprintf(paste("The same predictions give an unweighted RMSE of %.2f µg/m³,",
+  "a calibration-weighted RMSE of %.2f µg/m³ and a ridge-ratio-weighted",
+  "RMSE of %.2f µg/m³. The concentration in the ratio weights makes that",
+  "last estimate sensitive to a few stations.\n"),
+  rmse["unweighted"], rmse["Calibration"], rmse["Ridge density ratio"]))
+```
+
+::: {.callout}
+**Key concept.** A change in weighted RMSE is a change in the estimated
+risk for a different task population, not an improvement in the fitted
+prediction model. Its deployment interpretation depends on adequate overlap
+and on the descriptors capturing relevant changes in conditional error.
+:::
+
+## References

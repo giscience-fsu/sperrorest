@@ -1,0 +1,239 @@
+---
+title: "Spatial prediction of air pollution"
+subtitle: "From monitoring stations to a national prediction map"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    css: sperrorest-vignette.css
+    includes:
+      in_header: code-copy.html
+      before_body: branding-banner.html
+bibliography: Biblio.bib
+csl: apa.csl
+link-citations: true
+vignette: >
+  %\VignetteIndexEntry{Spatial prediction of air pollution}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE, comment = "#>", fig.width = 8, fig.height = 4,
+  out.width = "100%", fig.align = "center", dpi = 120
+)
+ready <- all(vapply(c("sf", "terra", "ggplot2", "units"),
+                    requireNamespace, logical(1), quietly = TRUE))
+knitr::opts_chunk$set(eval = ready)
+```
+
+```{r availability, echo=FALSE, eval=TRUE, results='asis'}
+if (!ready) {
+  cat("This tutorial requires the optional R packages sf, terra, ggplot2 and units.\n")
+}
+```
+
+How accurately can we predict annual nitrogen dioxide (NO₂) concentrations
+across Germany from a relatively sparse monitoring network? A map of
+predicted concentrations is easy to produce. Establishing how accurate it
+is at unsampled locations is a different problem.
+
+This tutorial builds on [Getting started](getting-started.html). We compare
+linear regression and random forest on the same blocks, inspect
+held-out errors and produce a prediction map.
+
+There are two populations in this study. The stations provide observed concentrations with which we can fit and assess models. The grid cells define where predictions are required. The station-based performance estimates in this article are a first diagnostic, not yet estimates of average error over the entire map. The next three articles investigate this distinction explicitly.
+
+## 1. Explore the monitoring network
+
+The examples use the 2018 German NO₂ case study of @BrenningSuesse2026,
+with a fixed random subsample of 200 eligible monitoring sites and the
+original 2 km deployment grid. Predictor preparation follows the research
+compendium; this smaller experiment is a tutorial, not a reproduction of
+its published performance estimates. All cells in the deployment domain
+receive equal weight. See the [original preparation and attribution](https://github.com/alexanderbrenning/TWCVpaper/tree/81ae3097fdf6fde5355d5b170d7f332138b76be6/inst/data_preparation).
+The package includes the station observations and prediction grid. See
+`help("no2_stations", package = "sperrorest")` for variables and data sources.
+(For data sources, attribution and licensing information, see
+`DATA-LICENSES.md` in the installed package.)
+
+```{r data}
+library(sperrorest)
+library(sf)
+library(terra)
+library(ggplot2)
+
+data("no2_stations", package = "sperrorest")
+stations <- no2_stations
+grid <- rast(system.file("extdata", "no2_grid.tif", package = "sperrorest",
+                         mustWork = TRUE))
+predictors <- names(grid)
+```
+
+```{r station-map, fig.height=5, fig.cap="Monitoring locations in the tutorial sample. The grey background marks the raster prediction domain."}
+plot(!is.na(grid[[1]]), col = c("white", "grey90"), legend = FALSE,
+     axes = FALSE, main = "Monitoring network")
+plot(vect(stations), add = TRUE, col = "#3979b5", pch = 19, cex = .7)
+```
+
+```{r concentrations, fig.height=5, fig.cap="Annual mean NO₂ concentrations in 2018 (µg/m³)."}
+ggplot(stations) +
+  geom_sf(aes(colour = z), size = 2) +
+  scale_colour_viridis_c() +
+  labs(colour = expression(NO[2]~(mu*g/m^3)), x = NULL, y = NULL) +
+  theme_minimal()
+```
+
+Roadside and urban monitoring stations need not represent the environmental
+conditions across the national grid. In particular, the relative frequency
+of densely populated environments may differ considerably between these
+locations and the country as a whole.
+
+## 2. Explore the predictors
+
+The five predictors describe elevation, distance to coastal CORINE classes,
+locally smoothed population counts, terrain ruggedness and topographic
+position. The population variable is a weighted local count, not a density. We use `log1p()` for display while retaining the original predictor in the outcome models.
+
+```{r population, fig.height=5, fig.cap="Locally smoothed population counts, displayed on a log(1 + count) scale, and monitoring sites. Population data: European Commission (Eurostat, JRC and DG REGIO – REGIO-GIS), 2018; modified."}
+plot(log1p(grid$pop_dens_local), main = "Log local population count",
+     axes = FALSE)
+plot(vect(stations), add = TRUE, pch = 1, cex = .6)
+```
+
+```{r relationship, fig.cap="Observed NO₂ versus the log-transformed local population count. The logarithmic horizontal scale makes less populated environments visible."}
+ggplot(stations, aes(log1p(pop_dens_local), z)) +
+  geom_point(alpha = .7, colour = "#3979b5") +
+  labs(x = "log(1 + local population count)", y = expression(NO[2]~(mu*g/m^3))) +
+  theme_minimal()
+```
+
+## 3. Compare two prediction models
+
+The random forest examples require the optional `ranger` package.
+The model comparison and prediction map are skipped when it is unavailable.
+
+Linear regression provides a transparent baseline. Random forest can learn
+nonlinear relationships and interactions [@Breiman2001]. We deliberately
+use fixed settings rather than optimize them using the test observations.
+
+```{r models, eval=ready && requireNamespace("ranger", quietly=TRUE)}
+formula <- reformulate(predictors, response = "z")
+linear <- model_spec(lm, formula = formula)
+forest <- model_spec(
+  ranger::ranger, formula = formula,
+  model_args = list(num.trees = 500, min.node.size = 5, num.threads = 1),
+  pred_fun = function(object, newdata) {
+    stats::predict(object, data = newdata)$predictions
+  },
+  packages = "ranger"
+)
+```
+
+::: {.callout .caution}
+**Be careful — leakage.** If predictors are selected or hyperparameters are
+tuned using the response, repeat those operations within each training
+set. Choosing a model using its reported CV score and reporting that same
+score as an independent assessment can introduce optimism.
+:::
+
+A fair comparison requires both models to predict the same held-out observations from the same training sets. Otherwise, a difference in the measured error could partly reflect a difference in the prediction problems posed to the models. The validation design is therefore a reusable part of the experiment, independent of the model.
+
+## 4. Compare models on identical folds
+
+We use leave-one-block-out (LOBO) CV with ten k-means clusters of the
+station coordinates [@Brenning2012]. Each model faces the same held-out locations and training
+sets. This makes their comparison easier to interpret.
+
+```{r design}
+design <- validation_design(
+  stations, id = "site", predictors = predictors,
+  smp_fun = partition_kmeans,
+  smp_args = list(nfold = 10, seed1 = 417)
+)
+```
+
+```{r folds, fig.height=5, fig.cap="LOBO CV blocks for the model comparison. Colour identifies the held-out block."}
+folds <- split_data(design)
+folds$fold <- factor(folds$split_label, levels = unique(folds$split_label))
+ggplot(folds) + geom_sf(aes(colour = fold)) +
+  labs(x = NULL, y = NULL, colour = "Fold") + theme_minimal()
+```
+
+```{r validation, eval=ready && requireNamespace("ranger", quietly=TRUE)}
+run <- run_validation(
+  design, list(Linear = linear, RF = forest), seed = 41
+)
+score <- estimate_performance(run, c("rmse", "mae"))
+```
+
+```{r scores, eval=ready && requireNamespace("ranger", quietly=TRUE), fig.cap="Held-out prediction errors for both models under the same LOBO design."}
+ggplot(score$estimates, aes(metric, estimate, fill = model)) +
+  geom_col(position = "dodge", width = .65) +
+  labs(x = NULL, y = expression(Error~(mu*g/m^3)), fill = "Model") + theme_minimal()
+```
+
+The models performed similarly under LOBO CV. Linear regression
+had a slightly lower RMSE (10.94 versus 11.12 µg/m³), while the forest had
+a slightly lower MAE (8.69 versus 8.77 µg/m³). The two measures give
+different weight to larger errors. These results describe held-out
+stations under the chosen block design and do not estimate prediction
+error across the raster domain.
+
+## 5. Spatial patterns of held-out prediction errors
+
+```{r residuals, eval=ready && requireNamespace("ranger", quietly=TRUE), fig.height=5, fig.cap="Signed held-out prediction errors (predicted minus observed). Positive values indicate overprediction."}
+error_map <- function(model) {
+  pred <- prediction_table(run, model = model)$tasks
+  residuals <- transform(pred, error = prediction - observed, model = model)
+  merge(folds, residuals[c("task_id", "error", "model")], by = "task_id")
+}
+errors <- rbind(error_map("Linear"), error_map("RF"))
+limit <- max(abs(errors$error), na.rm = TRUE)
+ggplot(errors) + geom_sf(aes(fill = error), shape = 21, size = 2.2,
+  colour = "grey30", stroke = .15) +
+  scale_fill_gradient2(low = "#3979b5", high = "#b36b42",
+                       limits = c(-limit, limit)) +
+  facet_wrap(~ model) + labs(fill = expression(Error~(mu*g/m^3)), x = NULL, y = NULL) +
+  theme_minimal()
+```
+
+The held-out predictions from both learning procedures err in both directions. The largest absolute error
+was about 44 µg/m³ for linear regression and 35 µg/m³ for the forest.
+The maps locate the assessed errors at monitoring sites on a common scale; they do not estimate prediction uncertainty at unsampled cells.
+
+Cross-validation fits temporary models to subsets of the observations. For the map itself, we can use all available stations. The resulting map is a prediction product; it is not an independent reference against which to validate itself. Its training context also differs from that of the cross-validation models.
+
+## 6. Produce a prediction map
+
+After validation, reuse the random forest specification to fit on all 200 stations. The resulting fitted model is then applied to the eligible cell centres. This is a demonstration of the deployment workflow, not a selection of the better learner from the same validation results.
+
+```{r map-fit, eval=ready && requireNamespace("ranger", quietly=TRUE)}
+final_model <- fit_model(forest, stations, id = "site", seed = 41)
+locations <- st_as_sf(as.points(grid, na.rm = TRUE))
+locations$cell <- cellFromXY(grid, st_coordinates(locations))
+forecast <- predict(final_model, locations, id = "cell")
+prediction <- grid[[1]]
+values(prediction) <- NA_real_
+prediction[locations$cell] <- forecast$prediction[
+  match(as.character(locations$cell), forecast$rows$id)]
+```
+
+```{r map, eval=ready && requireNamespace("ranger", quietly=TRUE), fig.height=5, fig.cap="Random forest predictions of 2018 annual mean NO₂ on the 2 km grid; this is a model output, not a reference map."}
+plot(prediction, main = expression("Predicted"~NO[2]~(mu*g/m^3)), axes = FALSE)
+```
+
+::: {.callout}
+**Key concept — validation versus deployment.** The prediction map may contain a much greater proportion of rural cells
+than the monitoring network contains rural stations.
+A spatial validation design changes the training geometry, but does not
+by itself make the test locations representative of those cells.
+:::
+
+Next, explore the [gallery of spatial task generators](no2-task-gallery.html)
+to see how different designs change the prediction problems we assess.
+
+For forecasts that express uncertainty and the chance of a threshold
+exceedance, see [probabilistic prediction of air pollution](custom-pred-and-model-functions.html).
+
+## References

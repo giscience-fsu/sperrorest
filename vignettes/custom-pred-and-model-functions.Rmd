@@ -1,96 +1,329 @@
 ---
-title: "Custom Predict and Model Functions"
-author: "Patrick Schratz"
-# date: "June 10 2017"
-output: 
-    rmarkdown::html_vignette:
-      toc: true
+title: "Probabilistic prediction of air pollution"
+subtitle: "Target-weighted assessment of prediction intervals and exceedance probabilities"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    css: sperrorest-vignette.css
+    includes:
+      in_header: code-copy.html
+      before_body: branding-logo.html
+bibliography: Biblio.bib
+csl: apa.csl
+link-citations: true
 vignette: >
-  %\VignetteIndexEntry{Custom Predict and Model Functions}
+  %\VignetteIndexEntry{Probabilistic prediction of air pollution}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
 ---
 
-## Introduction
+```{r setup, include=FALSE}
+ready <- all(vapply(c("sf", "terra", "units", "ranger", "ggplot2"),
+                    requireNamespace, logical(1), quietly = TRUE))
+knitr::opts_chunk$set(eval = ready, collapse = TRUE, comment = "#>",
+  fig.width = 8, fig.height = 4, fig.align = "center", out.width = "100%", dpi = 120)
+```
 
-{sperrorest} is a generic framework which aims to work with all R models/packages.
-In statistical learning, model setups, their formulas and error measures all depend on the family of the response variable. Various families exist (numeric, binary, multiclass) which again include sub-families (e.g. gaussian or poisson distribution of a numeric response). 
-
-This detail needs to be specified via the respective function, e.g. when using `glm()` with a binary response, one needs to set `family = "binomial"` to make sure that the model does something meaningful.
-Most of the time, the same applies to the generic `predict()` function.
-For the `glm()` case, one would need to set `type = "response"` if the predicted values should reflect probabilities instead of log-odds. 
-
-These settings can be specified using `model_args` and `pred_args` in `sperrorest()`.
-So fine, "why do we need to write all these wrappers and custom model/predict functions then?!"
-
-## User-defined Model Functions
-
-### Problem
-
-`model_fun` expects at least formula argument and a data.frame with the learning sample. 
-All arguments, including the additional ones provided via `model_args`, are getting passed to `model_fun` via a `do.call()` call.
-However, if `model_fun` does not have an argument named `formula` but e.g. `fixed` (like it is the case for `glmmPQL()`) the `do.call()` call will fail because `sperrorest()` tries to pass an argument named `formula` but `glmmPQL` expects an argument named `fixed`.
-
-### Solution
-
-In this case, we need to write a wrapper function for `glmmPQL` (named `glmmPQL_modelfun` here) which accounts for this naming problem.
-Here, we are passing the `formula` argument to our custom model function which then does the actual call to `glmmPQL()` using the supplied `formula` object as the `fixed` argument of `glmmPQL`.
-By default, `glmmPQL()` has further arguments like `family` or `random`.
-If we want to use these, we pass them to `model_args` which then appends these to the arguments of `glmmPQL_modelfun`.
-
-```{r}
-glmmPQL_modelfun <- function(formula = NULL, data = NULL, random = NULL,
-                             family = NULL) {
-  fit <- glmmPQL(fixed = formula, data = data, random = random, family = family)
-  return(fit)
+```{r availability, echo=FALSE, eval=TRUE, results='asis'}
+if (!ready) {
+  cat("This tutorial requires the optional R packages sf, terra, units, ranger and ggplot2.\n")
 }
 ```
 
-## User-defined Predict Functions
+A prediction of 38 µg/m³ has different practical implications when
+almost all plausible values are below 40 µg/m³ than when many exceed it.
+How can we assess whether prediction intervals and exceedance probabilities
+are useful at locations across the intended mapping domain?
 
-### Problem
+A point prediction compresses the conditional outcome distribution to a single value. For environmental decisions, it can also matter how widely concentrations vary around that value and how likely an exceedance is. We will ask separately whether prediction intervals cover new outcomes and whether event probabilities are informative.
 
-Unless specified explicitly, `sperrorest()` tries to use the generic `predict()` function.
-This function works differently depending on the class of the provided fitted model, i.e. many models slightly differ in the naming (and availability) of their arguments.
-For example, when fitting a Support Vector Machine (SVM) with a binary response variable, package `kernlab` expects an argument `type = "probabilities"` in its `predict()` call to receive predicted probabilities while in package `e1071` it is `"probability  = TRUE"`.
-Similar to `model_args`, this can be accounted for in the `pred_args` of `sperrorest()`.
+## Define the prediction problem
 
-However, `sperrorest()` expects that the predicted values (of any response type) are stored directly in the returned object of the `predict()` function.
-While this is the case for many models, mainly with a numeric response, classification cases often behave differently.
-Here, the predicted values (classes in this case) are often stored in a sub-object named `class` or `predicted`.
+We reuse the 200 monitoring stations and 2 km deployment grid from
+[Spatial prediction of air pollution](no2-spatial-prediction.html)
+[@BrenningSuesse2026]. The event is an annual mean strictly above
+40 µg/m³, the historical EU annual limit used for this 2018 case study
+[@EUAirQuality2008]. The goal is to estimate probabilistic prediction
+performance for the mapping domain, rather than only for the monitoring
+network. No reference concentrations are available across the entire grid.
 
-### Solution
+The package includes the station observations and prediction grid. See
+`help("no2_stations", package = "sperrorest")` for variables and data sources.
+(For data sources, attribution and licensing information, see
+`DATA-LICENSES.md` in the installed package.)
 
-Since there is no way to account for this in a general way (when every package may return the predicted values in a different format/column), we need to account for it by providing a custom predict function which returns only the predicted values so that `sperrorest()` can continue properly.
-This time we are showing two examples.
-The first takes again a binary classification using `randomForest`.
+```{r data}
+library(sperrorest)
+library(sf)
+library(terra)
+library(ggplot2)
+data("no2_stations", package = "sperrorest")
+stations <- no2_stations
+grid <- rast(system.file("extdata", "no2_grid.tif", package = "sperrorest",
+                         mustWork = TRUE))
+predictors <- c("elevation", "distcoast", "pop_dens_local", "TRI", "TPI")
+threshold <- 40
+```
 
-#### randomForest
+## Align validation with deployment
 
-When calling predict on a fitted `randomForest` model with a binary response variable, the predicted values are actually stored in the resulting object returned by `predict()` (here called `pred`).
-So why do we have trouble here then?
+As in [Target-oriented weighting of spatial validation](no2-target-weighting.html),
+we use target-buffered leave-many-out (LMO) resampling to approximate the
+geographic prediction distances encountered when predicting from the full
+station network. We then calibrate the assessment weights using geographic
+prediction distance and log-transformed local population count. The latter
+helps account for differences in environmental conditions between monitoring
+stations and grid cells. Both descriptors are defined without using NO₂
+observations. The five original predictors are retained for outcome modeling.
 
-Simply because `pred` is a matrix containing both probabilities for the `FALSE` (= 0) and `TRUE` (= 1) case.
-`sperrorest()` needs a vector containing only the predicted values of the `TRUE` case to pass these further onto `err_fun()` which then takes care of calculating all the error measures.
-So the important part is to subset the resulting matrix in the `pred` object to `TRUE` cases only and return the result.
+```{r design}
+stations$log_population <- log1p(stations$pop_dens_local)
+grid$log_population <- log1p(grid$pop_dens_local)
+locations <- st_as_sf(as.points(grid, na.rm = TRUE))
+locations$cell <- cellFromXY(grid, st_coordinates(locations))
+target <- deployment_task(stations, locations, id = "site", newid = "cell",
+                          predictors = "log_population")
+design <- target_buffered_lmo_design(
+  stations, target, id = "site", group_size = 5, group_seed = 417,
+  min_train = 150L, seed = 417, predictors = "log_population"
+)
+```
 
-```{r, eval = FALSE}
-rf_predfun <- function(object = NULL, newdata = NULL, type = NULL) {
-  pred <- predict(object = object, newdata = newdata, type = type)
-  pred <- pred[, 2]
+```{r calibration}
+describe <- function(object) {
+  object <- attach_task_descriptors(
+    object, "distance", characterize_tasks(object, descriptor_neighbours))
+  attach_task_descriptors(
+    object, "environment", characterize_tasks(object, descriptor_predictors,
+      list(columns = "log_population")))
+}
+validation <- describe(design)
+target <- describe(target)
+shift <- diagnose_shift(validation, target,
+                        descriptors = c("distance", "environment"))
+calibration <- weight_calibration(shift)
+stopifnot(identical(calibration$status, "success"))
+```
+
+Here we use the default entropy calibration settings (up to five target
+quantile intervals for each continuous descriptor). Inspect the fit status,
+balance and weight concentration when adapting this workflow. A successful
+calibration is not proof of joint distributional alignment or of unbiased
+performance estimates. The weights affect performance assessment, not the
+quantile forest's training or predictions.
+
+```{r weight-diagnostics}
+weighted <- diagnose_shift(validation, target,
+  descriptors = c("distance", "environment"), weights = list(TWCV = calibration))
+concentration <- subset(weighted$weight_summary, type == "final_mass")
+knitr::kable(concentration[, c("solution", "kish_ess", "max_share")],
+             digits = 3, row.names = FALSE)
+```
+
+Kish effective sample size measures weight concentration, not the number of
+independent monitoring observations. The default calibration in this example
+matches marginal quintile masses, but 21.42% of deployment mass lies in
+joint quintile cells with no validation tasks. Kish ESS is 25.81 and the
+largest task carries 11.37% of assessment mass. With one task per case,
+these are also the case-level diagnostics. See the [weight regularization tutorial](no2-weight-regularization.html)
+for ways to investigate poorly supported deployment conditions.
+
+## Return predictions that describe an outcome distribution
+
+A **quantile regression forest** estimates a distribution from training
+responses associated with the prediction location in the trees
+[@Meinshausen2006]. Use ranger's quantile forest [@WrightZiegler2017]
+to extract the median, the central 80% interval and the fraction of
+predictive values above the threshold.
+
+The custom prediction function turns
+the model's output into scientifically interpretable forecasts and tells
+sperrorest which columns form the interval.
+
+```{r predictor}
+predict_no2 <- function(object, newdata) {
+  summarize <- function(y) {
+    c(quantile(y, c(.1, .5, .9), names = FALSE), mean(y > threshold))
+  }
+  forecast <- predict(object, data = newdata, type = "quantiles",
+    what = summarize)$predictions
+  prediction_result(forecast[, 2],
+    auxiliary = data.frame(lower = forecast[, 1], upper = forecast[, 3],
+                           exceedance = forecast[, 4]),
+    metadata = list(probabilistic = list(version = 1L, intervals = data.frame(
+      coverage = .8, lower = "lower", upper = "upper", type = "central"))))
 }
 ```
 
-#### svm
-
-The same case (binary response) using `svm` from the `e1071` package.
-Here, the predicted probabilities are stored in a sub-object of `pred`.
-We can address it using the `attr()` function.
-Then again, we only need the `TRUE` cases for `sperrorest()`.
-
-```{r}
-svm_predfun <- function(object = NULL, newdata = NULL, probability = NULL) {
-  pred <- predict(object, newdata = newdata, probability = TRUE)
-  pred <- attr(pred, "probabilities")[, 2]
+```{r validation}
+training_evidence <- function(model, data, tasks) {
+  if (model$num.samples != nrow(tasks) || !all(complete.cases(data[c("z", predictors)]))) {
+    stop("Cannot confirm complete-data fitting membership.")
+  }
+  list(effective = seq_len(nrow(tasks)))
 }
+forest <- model_spec(ranger::ranger, formula = reformulate(predictors, "z"),
+  model_args = list(quantreg = TRUE, num.trees = 500, min.node.size = 5, num.threads = 1),
+  pred_fun = predict_no2, packages = "ranger", fit_evidence = training_evidence)
+run <- run_validation(validation, forest, response = "z", seed = 41)
 ```
+
+::: {.callout}
+**Key concept — predictive uncertainty.** These bounds describe plausible
+annual concentrations at a new site. A confidence interval for the fitted
+conditional mean answers a different question.
+:::
+
+## Check coverage and width
+
+A nominal 80% predictive interval should cover about 80% of future
+outcomes in the task population for which it is calibrated. Extremely wide
+intervals can achieve high coverage without being useful. We therefore
+assess coverage and mean interval width together [@GneitingRaftery2007].
+
+Use the calibration solution for both metrics. The user-supplied callback
+checks that the forest reports the planned number of training rows and
+that every required outcome and predictor is present. This documents the
+outer fitting population. Individual trees still use the forest's usual
+within-fit sampling. The assessment requires confirmed compatibility and
+uses its default strict missingness policy. The unweighted result returned by
+`estimate_performance()` is an equal-occurrence comparison, not the
+primary deployment-oriented estimate.
+
+```{r interval-scores}
+interval_scores <- estimate_performance(run, list(
+  Coverage = list(metric = "interval_coverage", probability = .8),
+  Width = list(metric = "interval_width", probability = .8)),
+  weights = list(TWCV = calibration), compatibility = "confirmed")
+weighted_scores <- subset(interval_scores$estimates, solution == "TWCV")
+stopifnot(nrow(weighted_scores) == 2L, all(weighted_scores$status == "ok"))
+knitr::kable(interval_scores$estimates[, c("solution", "metric", "estimate")],
+             digits = 3, row.names = FALSE)
+```
+
+The assessment uses normalized task masses for the coverage indicator and
+interval width. Calibration of assessment weights does not modify or
+calibrate the predictive distributions themselves.
+
+## Visualize the weighted prediction intervals
+
+Ordinarily, plotting one equally spaced mark per observation gives every
+station the same visual importance, irrespective of its assessment weight.
+Instead, let each held-out task occupy a horizontal strip with width
+proportional to its normalized assessment mass. Order the strips by
+predicted median. The vertical extent of a strip is the predictive
+interval; the observed concentration is drawn as a horizontal segment.
+Red segments are observations outside the interval. Their combined
+horizontal length represents the weighted noncoverage fraction.
+
+Retrieve the masses actually used by the assessment and join them by
+prediction-task ID, not by station ID or row position. Zero-mass tasks
+have no horizontal extent and are omitted. For this complete example,
+we require the same eligible positive-mass tasks for both interval metrics
+and for the exceedance assessment below.
+
+```{r weighted-forecast}
+view <- prediction_table(run)
+forecast <- cbind(view$tasks[c("task_id", "observed", "prediction")],
+                  view$auxiliary)
+assessment <- interval_scores$models[[1L]]
+masses <- assessment$masses$TWCV
+m <- match(forecast$task_id, masses$task_id)
+j <- match(forecast$task_id, assessment$selection$task_id)
+stopifnot(!anyNA(m), !anyNA(j), !anyDuplicated(forecast$task_id),
+          nrow(forecast) == nrow(masses),
+          all(is.finite(masses$expected_mass)),
+          all(masses$expected_mass >= 0))
+forecast$mass <- masses$expected_mass[m]
+positive <- forecast$mass > 0
+stopifnot(any(positive),
+          all(assessment$selection$selected[j[positive]]),
+          all(assessment$metric_eligibility$Coverage[j[positive]]),
+          all(assessment$metric_eligibility$Width[j[positive]]))
+forecast <- forecast[positive, ]
+stopifnot(all(is.finite(forecast$observed)),
+          all(is.finite(forecast$prediction)),
+          all(is.finite(forecast$lower)), all(is.finite(forecast$upper)),
+          all(forecast$lower <= forecast$upper),
+          all(is.finite(forecast$exceedance)),
+          all(forecast$exceedance >= 0 & forecast$exceedance <= 1))
+forecast <- forecast[order(forecast$prediction, forecast$task_id), ]
+forecast$q <- forecast$mass / sum(forecast$mass)
+forecast$xmax <- cumsum(forecast$q)
+forecast$xmin <- c(0, head(forecast$xmax, -1))
+forecast$outside <- with(forecast, observed < lower | observed > upper)
+```
+
+```{r intervals, fig.height=4.5, fig.cap="Central 80% predictive intervals for held-out tasks, ordered by predicted median. Horizontal strip width equals the task's normalized TWCV mass; vertical extent is the predictive interval. Blue segments show predicted medians, grey segments covered observations, and red segments misses. Horizontal lengths of red segments sum to the weighted noncoverage fraction."}
+ggplot(forecast) +
+  geom_rect(aes(xmin = xmin, xmax = xmax, ymin = lower, ymax = upper),
+            fill = "#9AB9DB", alpha = .65) +
+  geom_segment(aes(x = xmin, xend = xmax, y = prediction, yend = prediction),
+               colour = "#1655C4", linewidth = .65, lineend = "butt") +
+  geom_segment(aes(x = xmin, xend = xmax, y = observed, yend = observed,
+                   colour = outside), linewidth = .85, lineend = "butt") +
+  scale_colour_manual(values = c(`FALSE` = "grey30", `TRUE` = "#CF4141"),
+                      breaks = c("FALSE", "TRUE"),
+                      labels = c("Covered", "Outside interval"), name = NULL) +
+  scale_x_continuous(breaks = seq(0, 1, .2),
+                     labels = function(x) paste0(round(100 * x), "%"),
+                     expand = expansion(mult = .03)) +
+  labs(x = "Cumulative TWCV assessment mass",
+       y = expression("Annual "~NO[2]~"("*mu*g/m^3*")")) +
+  theme_minimal() + theme(legend.position = "bottom")
+```
+
+```{r check-interval-scores, include=FALSE}
+coverage <- weighted_scores$estimate[weighted_scores$metric == "Coverage"]
+width <- weighted_scores$estimate[weighted_scores$metric == "Width"]
+stopifnot(isTRUE(all.equal(coverage, sum(forecast$q * !forecast$outside))),
+          isTRUE(all.equal(width, sum(forecast$q * (forecast$upper - forecast$lower)))))
+```
+
+The TWCV estimate of coverage is
+`r if (ready) sprintf("%.1f%%", 100 * coverage) else "reported above"`
+and the weighted mean width is
+`r if (ready) sprintf("%.1f µg/m³", width) else "reported above"`.
+Compare the coverage estimate with the nominal 80% and inspect the
+interval widths. The interpretation is conditional on adequate overlap
+and on the descriptors capturing relevant differences in the conditional
+prediction losses. The plot is not a map, and it does not depict errors
+of a single forest fitted to all stations.
+
+## Check exceedance probabilities
+
+The Brier score averages squared differences between the forecast event
+probability and observed event indicator [@Brier1950]. The same assessment
+weights must apply to the probability forecasts, the event prevalence,
+and the constant-probability reference. As this reference uses the held-out
+outcomes, it provides descriptive context rather than an independently
+validated competing learner.
+
+The event probabilities are stored in the auxiliary prediction column
+`exceedance`, while the primary prediction is the median concentration.
+We calculate the Brier score directly from the keyed forecasts and the
+same normalized task masses used for interval assessment.
+
+```{r brier, fig.height=2.7, fig.cap="TWCV Brier scores for exceeding 40 µg/m³. The constant reference uses the observed weighted event prevalence on the same eligible tasks. Lower is better."}
+event <- forecast$observed > threshold
+prevalence <- sum(forecast$q * event)
+brier <- data.frame(forecast = c("Quantile forest", "Weighted prevalence"),
+  score = c(sum(forecast$q * (forecast$exceedance - event)^2),
+            prevalence * (1 - prevalence)))
+ggplot(brier, aes(score, reorder(forecast, -score))) +
+  geom_col(width = .55, fill = "#1655C4") +
+  labs(x = "TWCV Brier score", y = NULL) + theme_minimal()
+```
+
+The weighted event prevalence is
+`r if (ready) sprintf("%.1f%%", 100 * prevalence) else "calculated above"`.
+The forest and constant-reference scores are
+`r if (ready) sprintf("%.3f and %.3f, respectively", brier$score[1], brier$score[2]) else "shown above"`.
+These quantities describe the reweighted held-out tasks. In particular,
+the weighted event prevalence is not a map-based estimate of the fraction
+of Germany exceeding the concentration threshold. Estimating that fraction
+requires a separate deployment prediction and an appropriate treatment of
+uncertainty. The same target-oriented assessment principles apply to
+other probabilistic scores.
+
+## References

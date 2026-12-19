@@ -1,0 +1,21 @@
+test_that("legacy resampling maps use equal scaling and forward plot arguments", {
+  d <- data.frame(x = 1:4, y = c(1, 3, 7, 9))
+  one <- as.resampling(list(list(train = 1:2, test = 3:4)))
+  repeated <- as.represampling(list(one))
+  frames <- list()
+  local_mocked_bindings(plot = function(...) {
+    frames[[length(frames) + 1L]] <<- list(...)
+    graphics::plot(...)
+  }, .package = "sperrorest")
+
+  grDevices::pdf(tempfile(fileext = ".pdf"), width = 9, height = 4)
+  on.exit(grDevices::dev.off(), add = TRUE)
+  graphics::plot(repeated, data = d)
+  graphics::plot(one, data = d)
+  graphics::plot(one, data = d, asp = 2, xlim = c(0, 5))
+  expect_length(frames, 3L)
+  expect_identical(frames[[1L]]$asp, 1)
+  expect_identical(frames[[2L]]$asp, 1)
+  expect_identical(frames[[3L]]$asp, 2)
+  expect_identical(frames[[3L]]$xlim, c(0, 5))
+})

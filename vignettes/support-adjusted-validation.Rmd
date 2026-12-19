@@ -1,0 +1,330 @@
+---
+title: "Support-adjusted validation"
+subtitle: "What do reference measurements tell us about predictions for grid cells?"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    math_method: mathml
+    css: sperrorest-vignette.css
+    includes:
+      in_header: code-copy.html
+      before_body: branding-logo.html
+bibliography: Biblio.bib
+csl: apa.csl
+link-citations: true
+vignette: >
+  %\VignetteIndexEntry{Support-adjusted validation}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+ready <- requireNamespace("ggplot2", quietly = TRUE)
+knitr::opts_chunk$set(eval = ready, collapse = TRUE, comment = "#>",
+  fig.width = 8, fig.height = 3.8, fig.align = "center", out.width = "100%", dpi = 120)
+```
+
+```{r availability, echo=FALSE, eval=TRUE, results='asis'}
+if (!ready) cat("Install ggplot2 to run this example.\n")
+```
+
+A map may predict average soil moisture for each 100 m cell, while
+validation uses measurements at locations within those cells. A good
+prediction of the cell mean can disagree with an observed reference
+because of within-cell variation or measurement error. **Support-adjusted
+validation** asks how the performance metric would change if the
+reference matched the quantity the map is meant to predict
+[@BrenningSuesseSupport2026].
+
+This is a different issue from the distribution mismatch addressed by target-oriented weighting. Even a perfectly representative set of validation tasks may use reference observations that describe the wrong spatial support. We are asking what the existing validation statistics can tell us about another reference quantity, conditional on additional information about measurement error and spatial variability. We are not estimating a new map or recovering individual latent cell means.
+
+## Identify the two supports
+
+The **reference support** $A_i$ is the spatial footprint of a reference
+value. A point is one special case. A plot, sensor footprint or composite
+sample may also be a reference support. The **target block support**
+$B_i$ is the footprint of the prediction target, such as a grid cell.
+
+Following the manuscript's Appendix A, write $X=Y_B(B_i)$ for the
+prediction, $U=Z_B(B_i)$ for the latent block-support value, and
+$W=Z_A(A_i)$ for the latent reference-support value. The
+**reference-to-block discrepancy** is $D=W-U$, and the **measurement
+error** is $E=\varepsilon_i$. The observed reference is
+
+$$Z_A^{obs}(A_i)=W+E=U+D+E.$$
+
+Conventional validation compares $X$ with $W+E$. The target
+block-support metric describes the agreement of the same $X$ with $U$.
+
+![A reference support inside a target block. Conventional validation compares the predictions with observed references. Tier 1 reinterprets the metric at latent reference support. Tier 2 reinterprets it at latent block support.](images/concept-support-adjustment.png)
+
+## Choose the adjustment from the available information
+
+**Tier 1 — measurement error.** Let $\sigma_\varepsilon^2=\operatorname{Var}(E)$
+and let $\sigma_{obs}^2=\operatorname{Var}(W+E)$ be the pooled observed
+reference variance. Their ratio $q_\varepsilon=\sigma_\varepsilon^2/\sigma_{obs}^2$
+is the **measurement-error fraction**. Assume zero-mean measurement
+error uncorrelated with the prediction and latent variation. For
+correlation this leaves the covariance with the prediction unchanged.
+For squared error it removes $\sigma_\varepsilon^2$ from the MSE.
+The resulting metric refers to latent reference support $A$.
+
+**Tier 2 — change of support.** In addition to measurement-error
+information, use a covariance model, short-lag semivariogram or
+independent support-variance information. The manuscript defines the
+**representativeness factor** from the observed reference to the block,
+
+$$
+\lambda_{A,B}=\frac{\operatorname{Var}(U)}{\operatorname{Var}(W+E)}
+              =(1-q_\varepsilon)\frac{\operatorname{Var}(U)}{\operatorname{Var}(W)}.
+$$
+
+The last ratio is the change-of-support factor **after** Tier 1.
+It compares two latent supports. It can be used to adjust the Tier 1
+metric, whereas $\lambda_{A,B}$ takes the observed metric directly to
+block support. Both routes require $\operatorname{Cov}(X,D)=0$.
+
+For MSE, take systematic mean differences out of the variance accounting
+or treat them separately as bias. The usual uncentred MSE adjustment
+assumes zero-mean $D$ and $E$, and $E$ uncorrelated with both $X-U$ and $D$.
+Under the same block-targeted condition $\operatorname{Cov}(X,D)=0$,
+the additional Tier 2 correction is
+
+$$
+\Delta_{A,B}=\operatorname{Var}(W)-\operatorname{Var}(U)
+=\operatorname{Var}(D)+2\operatorname{Cov}(U,D).
+$$
+
+Thus $\Delta_{A,B}$ equals $\operatorname{Var}(D)$ only when $U$ and $D$
+are uncorrelated. A fixed or systematically placed reference location
+can violate the mean or covariance assumptions.
+
+| Metric | Tier 1, latent reference support | Tier 2, target block support |
+| --- | --- | --- |
+| Pearson correlation | $r_{\mathit{ME}}=r_{obs}/\sqrt{1-q_\varepsilon}$ | $\rho_{B,B}\approx r_{obs}/\sqrt{\lambda_{A,B}}$ |
+| Squared correlation | $R^2_{cor,\mathit{ME}}=R^2_{cor,obs}/(1-q_\varepsilon)$ | $R^2_{cor,B}\approx R^2_{cor,obs}/\lambda_{A,B}$ |
+| Predictive $R^2$ | $R^2_{pred,\mathit{ME}}=R^2_{pred,obs}/(1-q_\varepsilon)$ | $R^2_{pred,B}\approx R^2_{pred,obs}/\lambda_{A,B}$ |
+| MSE | $\mathrm{MSE}_{\mathit{ME}}=\mathrm{MSE}_{obs}-\sigma_\varepsilon^2$ | $\mathrm{MSE}_B\approx\mathrm{MSE}_{obs}-\sigma_\varepsilon^2-\Delta_{A,B}$ |
+| RMSE | $\mathrm{RMSE}_{\mathit{ME}}=\sqrt{\mathrm{MSE}_{\mathit{ME}}}$ | $\mathrm{RMSE}_B\approx\sqrt{\mathrm{MSE}_B}$ |
+
+$R^2_{cor}=r^2$ measures squared association. The predictive coefficient of
+determination, $R^2_{pred}=1-\mathrm{MSE}/S^2$, measures improvement over
+the mean reference value and can be negative. Its multiplicative factors
+follow when the MSE and the reference variance $S^2$ refer to the same
+population and variance convention, and both are reduced by the same
+additive amount for the tier in question. This uses the MSE assumptions
+as well as the reference-variance decomposition. For retained
+predictions, use pooled moments on the same eligible tasks and normalize
+the same masses for MSE and variance.
+
+**Tier 3 — sensitivity with unknown measurement error.** If the
+semivariogram nugget includes an unresolved component, a cautious
+scenario retains that component as true microscale variation instead of
+assigning it to measurement error. Compare defensible scenario ranges
+when the partition is uncertain.
+
+::: {.callout .caution}
+**A conditional reinterpretation.** The available information and
+assumptions determine what can be inferred. Negative corrected MSE,
+a zero required denominator or a correlation outside its feasible range
+makes an endpoint incompatible or non-informative. Clipping would
+conceal that evidence. Support adjustment addresses the reference and
+target supports. Sampling bias, distribution shift and inappropriate
+validation design still need separate attention.
+:::
+
+## Adjust a published metric interactively
+
+The [companion repository](https://github.com/alexanderbrenning/support-adjusted-validation)
+provides two self-contained HTML/JavaScript calculators for published
+performance summaries. Download the corresponding HTML file and open it
+locally in a browser. R and an internet connection are unnecessary once
+the file is saved.
+
+- [Tier 1 reference-error calculator](https://github.com/alexanderbrenning/support-adjusted-validation/blob/a258d1ba1e13ff1823304466384e9001c1fda8a7/html/tier1_reference_error_app/index.html) ([raw HTML to save](https://raw.githubusercontent.com/alexanderbrenning/support-adjusted-validation/a258d1ba1e13ff1823304466384e9001c1fda8a7/html/tier1_reference_error_app/index.html)).
+- [Tier 2/3 support-adjustment calculator](https://github.com/alexanderbrenning/support-adjusted-validation/blob/a258d1ba1e13ff1823304466384e9001c1fda8a7/html/tier2_support_adjustment_app/index.html) ([raw HTML to save](https://raw.githubusercontent.com/alexanderbrenning/support-adjusted-validation/a258d1ba1e13ff1823304466384e9001c1fda8a7/html/tier2_support_adjustment_app/index.html)).
+
+The repository also provides equivalent Shiny versions. The
+[pinned companion implementation](https://github.com/alexanderbrenning/support-adjusted-validation/tree/a258d1ba1e13ff1823304466384e9001c1fda8a7)
+records the source used by sperrorest.
+
+## Work through a soil-moisture scenario
+
+Consider a map of soil moisture expressed as a percentage. Suppose
+replicate readings support a measurement-error variance of 0.36 squared
+percentage points. For an illustrative latent covariance model, assume
+a structured sill of 4 and a true point-scale microscale variance of
+0.25, both in squared percentage points, and a spherical range of
+250 m. The function averages the structured covariance over a 100 m
+square. The assumed microscale term contributes only at point support.
+
+```{r variance}
+library(sperrorest)
+library(ggplot2)
+
+error_variance <- 0.36
+support <- spherical_support_variance(block_side = 100, partial_sill = 4,
+  range = 250, true_nugget = 0.25)
+```
+
+### Post-hoc adjustment of a reported RMSE
+
+Take a published RMSE of 1.8 percentage points as an illustration.
+Tier 1 uses the measurement-error variance. Tier 2 also uses the
+difference between latent reference and block variances.
+
+```{r external}
+external_tier1 <- support_adjust_performance("rmse", 1.8,
+  measurement_error_variance = error_variance)
+external_tier2 <- support_adjust_performance("rmse", 1.8,
+  measurement_error_variance = error_variance,
+  support_difference = support$support_difference)
+```
+
+Under these assumptions, the RMSE falls to
+`r if (ready) sprintf("%.2f", external_tier1$adjusted) else "the Tier 1 value"`
+at latent reference support and to
+`r if (ready) sprintf("%.2f", external_tier2$adjusted) else "the Tier 2 value"`
+at block support, in percentage points.
+
+### Compare with known latent values in a simulation
+
+Simulate a spatially autocorrelated soil-moisture process on a 20 m lattice and average 25 latent point values
+within each 100 m block. A spatially structured, block-constant terrain index contributes to
+the block-scale pattern. An independent, spatially autocorrelated residual
+adds variation within and between blocks. Independent measurement errors
+have a standard deviation of 2 percentage points. This simulation uses
+lattice autocorrelation rather than the spherical covariance model above.
+
+Fit a regression of the latent block means on the terrain index in a
+separate simulated region. In the validation region the fitted model sees
+only the terrain index. Sample one point uniformly within each validation
+block and compare its observed soil moisture with the block prediction.
+
+```{r simulation-setup, include=FALSE}
+source("support-simulation-setup.R", local = TRUE)
+```
+
+```{r simulation}
+simulation <- soil_moisture_validation()
+train <- simulation$train
+test <- simulation$test
+columns <- c("id", "x", "y", "terrain", "response")
+design <- validation_design(rbind(train[columns], test[columns]),
+  c("x", "y"), id = "id",
+  partitions = list(list(train = seq_len(nrow(train)),
+    test = nrow(train) + seq_len(nrow(test)))))
+model <- model_spec(lm, formula = response ~ terrain,
+  prediction_metadata = list(primary_unit = "%"))
+run <- run_validation(design, model, seed = 41)
+predictions <- prediction_table(run)[["tasks"]]
+test$prediction <- predictions$prediction[match(test$id, predictions$obs_id)]
+```
+
+```{r support-spatial-panels, echo=FALSE, fig.width=7, fig.height=6.4, dpi=180, fig.cap="One validation region shown at two supports. A and B display values at fine-lattice points as tiles for readability. C and D show block values, with outlines marking the 100 m blocks. All panels use the same soil-moisture scale."}
+fine <- simulation$fine
+map_panel <- function(data, value, panel, size) {
+  data.frame(x = data$x, y = data$y, value = data[[value]],
+    panel = panel, size = size)
+}
+panels <- c("A  Latent point response", "B  Observed point response",
+  "C  Latent block mean", "D  Predicted block mean")
+maps <- rbind(map_panel(fine, "latent", panels[1], 20),
+  map_panel(fine, "observed", panels[2], 20),
+  map_panel(test, "U", panels[3], 100),
+  map_panel(test, "prediction", panels[4], 100))
+maps$panel <- factor(maps$panel, levels = panels)
+
+ggplot(maps, aes(x / 1000, y / 1000, fill = value)) +
+  geom_raster(interpolate = FALSE, data = subset(maps, size == 20)) +
+  geom_tile(data = subset(maps, size == 100), width = 0.1, height = 0.1,
+    colour = "#FFFFFF45", linewidth = 0.12) +
+  facet_wrap(~ panel, ncol = 2) +
+  coord_equal(xlim = c(0, 2), ylim = c(0, 2), expand = FALSE) +
+  scale_x_continuous(breaks = 0:2) +
+  scale_y_continuous(breaks = 0:2) +
+  scale_fill_viridis_c(option = "cividis", limits = range(maps$value),
+    breaks = function(limits) pretty(limits, n = 5), name = "Soil moisture (%)") +
+  labs(x = "Easting (km)", y = "Northing (km)") +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom", panel.grid = element_blank(),
+    panel.spacing.x = grid::unit(7, "mm"),
+    strip.text = element_text(face = "bold"),
+    legend.key.width = grid::unit(2.5, "cm"))
+```
+
+Measurement error adds fine-scale variation in panel B. Averaging the
+latent point values produces the smoother block map in panel C. The
+terrain-based predictions in panel D capture broad differences but miss
+some blocks with high or low moisture.
+
+Within any block the average discrepancy $D=W-U$ over its 25 points is
+zero. Uniform sampling therefore gives $D$ mean zero conditional on the
+simulated fields and fitted predictor. Both $U$ and $X$ are constant
+within a block, so $D$ has zero covariance with each over the full
+lattice. Independent measurement errors satisfy the Tier 1 assumptions
+in expectation. The 400 sampled references can have nonzero empirical
+means and covariances even under these conditions.
+
+Use the known measurement-error variance of 4 squared percentage points.
+Compute the support contrast over the complete validation lattice,
+giving every block equal mass. Write $V_W$ and $V_U$ for the latent point
+and block variances on this population. The observed reference variance
+implied by the error model is $V_W+4$. The total and incremental variance
+ratios are $V_U/(V_W+4)$ and $V_U/V_W$, respectively. These inputs are
+available because this is a simulation. The observed RMSE is estimated
+from the 400 sampled references.
+
+```{r contrast}
+population_variance <- function(x) mean((x - mean(x))^2)
+point_variance <- population_variance(simulation$fine$latent)
+block_variance <- population_variance(test$U)
+support_contrast <- point_variance - block_variance
+```
+
+```{r adjust}
+tier1 <- estimate_performance(run, "rmse", support = list(
+  target = "latent_reference", assumptions = "conditional_moments",
+  unit = "%", measurement_error_variance = simulation$error_variance))
+tier2 <- estimate_performance(run, "rmse", support = list(
+  target = "assessment_support", assumptions = "conditional_moments",
+  unit = "%", assessment_support = list(type = "grid_cell", width = 100),
+  measurement_error_variance = simulation$error_variance,
+  support_difference = support_contrast))
+```
+
+Compare the adjusted RMSEs with direct calculations against the latent
+point and block values for the same predictions.
+
+```{r comparison, fig.cap="Pooled RMSE for the same held-out predictions. Dots show direct comparisons with latent values available only in the simulation. Bars show the conventional and conditionally reinterpreted metrics."}
+comparison <- data.frame(
+  assessment = factor(c("Conventional", "Tier 1", "Tier 2"),
+    levels = c("Conventional", "Tier 1", "Tier 2")),
+  rmse = c(tier1$estimates$estimate, tier1$support_adjusted$estimates$estimate,
+    tier2$support_adjusted$estimates$estimate))
+latent <- data.frame(assessment = comparison$assessment[2:3],
+  rmse = c(sqrt(mean((test$prediction - test$W)^2)),
+    sqrt(mean((test$prediction - test$U)^2))))
+
+ggplot(comparison, aes(assessment, rmse)) +
+  geom_col(aes(fill = assessment), width = .6, show.legend = FALSE) +
+  geom_point(data = latent, aes(shape = "Known latent RMSE"), size = 3) +
+  scale_fill_manual(values = c("#CF4141", "#D97756", "#1655C4")) +
+  labs(x = NULL, y = "RMSE (percentage points)", shape = NULL) +
+  theme_minimal() + theme(legend.position = "bottom")
+```
+
+The observed-reference RMSE is `r if (ready) sprintf("%.2f", comparison$rmse[1])`
+percentage points. Removing measurement-error variance gives
+`r if (ready) sprintf("%.2f", comparison$rmse[2])` at latent point support,
+and accounting for within-block variation gives
+`r if (ready) sprintf("%.2f", comparison$rmse[3])` at block support.
+The direct latent RMSEs are
+`r if (ready) sprintf("%.2f", latent$rmse[1])` and
+`r if (ready) sprintf("%.2f", latent$rmse[2])` percentage points.
+The adjustments remove population variance contributions. In a finite
+sample, realized error magnitudes and cross-products also contribute to
+the observed RMSE. For a target-weighted assessment, the same moment
+assumptions and variance information must apply to the weighted population.
+
+## References

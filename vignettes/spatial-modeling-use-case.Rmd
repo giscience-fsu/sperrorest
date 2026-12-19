@@ -1,33 +1,44 @@
 ---
-title: "Spatial Modeling Using Statistical Learning Techniques"
+title: "Spatial modeling using the legacy sperrorest interface"
 author: "Alexander Brenning, Patrick Schratz"
 bibliography: "Biblio.bib"
-biblio-style: apalike
+csl: apa.csl
 link-citations: true
 output: 
     rmarkdown::html_vignette:
       toc: true
+      css: sperrorest-vignette.css
+      includes:
+        in_header: code-copy.html
+        before_body: branding-logo.html
 vignette: >
-  %\VignetteIndexEntry{Spatial Modeling Using Statistical Learning Techniques}
+  %\VignetteIndexEntry{Spatial modeling using the legacy sperrorest interface}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
 ---
 ```{r, echo=FALSE, cache=FALSE, results='hide'}
 library(knitr)
+learners <- c("MASS", "rpart", "ranger", "nnet")
 opts_chunk$set(
   cache = FALSE,
-  eval = rmarkdown::pandoc_available("2.0.0"),
-  fig.align = "center"
+  eval = rmarkdown::pandoc_available("2.0.0") &&
+    all(vapply(learners, requireNamespace, logical(1), quietly = TRUE)),
+  fig.align = "center",
+  collapse = TRUE, comment = "#>"
 )
 options(digits = 3)
 ```
 
 ## Introduction
 
+**Legacy tutorial.** This article preserves the historical 3.x workflow. For new analyses, start with [Getting started](getting-started.html).
+
+The examples run when the optional packages MASS, rpart, ranger and nnet are installed.
+
 Geospatial data scientists often make use of a variety of statistical and machine learning techniques for spatial prediction in applications such as landslide susceptibility modeling [@Goetz2015] or habitat modeling [@Knudby2010]. 
 Novel and often more flexible techniques promise improved predictive performances as they are better able to represent nonlinear relationships or higher-order interactions between predictors than less flexible linear models.
 
-Nevertheless, this increased flexibility comes with the risk of possible over-fitting to the training data. Since nearby spatial observations often tend to be more similar than distant ones, traditional random cross-validation is unable to detect this over-fitting whenever spatial observations are close to each other (e.g. @Brenning2005). 
+Nevertheless, this increased flexibility comes with the risk of possible over-fitting to the training data. Since nearby spatial observations often tend to be more similar than distant ones, random cross-validation can underestimate errors for predictions in new fields when nearby or related observations remain in training (e.g. @Brenning2005).
 Spatial cross-validation addresses this by resampling the data not completely randomly, but using larger spatial regions. 
 In some cases, spatial data is grouped, e.g. in remotely-sensed land use mapping grid cells belonging to the same field share the same management procedures and cultivation history, making them more similar to each other than to pixels from other fields with the same crop type.
 
@@ -211,7 +222,7 @@ Otherwise, `sperrorest()` might fail during execution.
 
 Finally, we can run `sperrorest()` with a non-spatial sampling setting (`partition_cv()`).
 In this example we use a '3 repetitions - 5 folds' setup.
-In reality, we recommend to use 100 repetitions to reduce the influence of random partitioning.
+Additional repeats can help assess sensitivity to the random partitioning.
 
 ```{r}
 res_lda_nsp <- sperrorest(fo,

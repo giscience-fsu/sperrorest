@@ -1,5 +1,46 @@
 <!-- NEWS.md is maintained by https://cynkra.github.io/fledge, do not edit -->
 
+# sperrorest 4.0.0
+
+## A new validation framework
+
+- Reusable `validation_design()` objects and `model_spec()` declarations separate resampling, model execution (`run_validation()`) and assessment (`estimate_performance()`). Retained keyed point and probabilistic predictions can be reassessed without refitting; `prediction_table()` exposes their availability and auxiliary outputs.
+- Modern workflows accept ordinary data frames and tibbles without coordinates, as well as supported native spatial point objects. Geographic methods require explicit geometry and appropriate CRS information.
+- Spatial and nonspatial designs include random folds, LOO, bootstrap, grouped folds, spatial blocks, fixed and target-buffered LOO/LMO, and optional CAST-backed NNDM/kNNDM. `split_membership()`, `split_data()` and `plot_validation_split()` support inspection, including assigned guard zones.
+
+- The four modern buffered LOO/LMO generators accept balanced repetitions. Repeated target-buffered designs stratify assigned deployment distances across repetitions. Target-buffered LOO adds one ordinary LOO repetition by default, with an opt-out. The default minimum retained training fractions are 80% for target-buffered LOO and 70% for target-buffered LMO. Weight summaries report concentration across both task occurrences and distinct observations.
+
+- `fit_model()` refits an executable model specification on the full eligible training data. Its `predict()` method returns keyed point or probabilistic deployment predictions with fit and input provenance.
+
+## Deployment-oriented assessment
+
+- `deployment_task()`, `characterize_tasks()` and descriptor attachments represent geographic, environmental and feature-space prediction conditions independently of outcome-model fitting. `diagnose_shift()` and multivariate diagnostics compare validation and deployment; shared-scale plots support interpretation.
+- `weight_calibration()` and `weight_density_ratio()` estimate assessment weights with explicit eligibility, support and concentration diagnostics. The latter supports grouped cross-fitting and optional glmnet or GAM classifiers. Automatic grouped inner penalty tuning is available for glmnet; GAM uses REML and term selection by default. Ordinary logistic remains the default classifier.
+- Calibration can optionally screen whole descriptor terms by quasibinomial domain discrimination while retaining mandatory difficulty descriptors. Screening is disabled by default.
+- `regularize_weights()` supports shrinkage, truncation and minimum-Kish-ESS shrinkage. Categorical diagnostics distinguish task occurrences, assessment mass and distinct observations. Optional advisories leave estimators unchanged.
+- `estimate_performance()` supports pooled and explicitly grouped regression and binary classification assessment, quantile and interval scores and declared Gaussian predictive distributions, with retained-mass accounting.
+
+## Support-adjusted validation
+
+- `support_adjust_performance()` conditionally adjusts correlation, squared correlation, predictive skill, MSE and RMSE from external validation summaries. `spherical_support_variance()` supplies spherical covariance support calculations.
+- Integrated support scenarios in `estimate_performance()` can be combined with compatible target weights. Raw comparators, adjustment assumptions and eligibility remain explicit.
+
+## Interoperability and reproducibility
+
+- Scientific reproducibility reports combine research declarations, validation and assessment evidence, case-level concentration and optional final-model linkage. Write portable Markdown or JSON and include both as checksummed sidecars in validation exports.
+
+- Optional mlr3 model specifications support nested graph preprocessing and tuning. Native wrappers demonstrate caret and tidymodels training workflows. Import held-out predictions from keyed tables or supported mlr3, caret and tidymodels results.
+- Modern execution supports user-managed future plans, split-specific RNG streams, independent job failures, structured logs and optional hooks. Persistent local stores publish verified immutable checkpoints, support explicit resumption and retry, and expose partial or historical snapshots through `read_validation_run()`. Per-attempt job and elapsed dispatch budgets retain the intended assessment population. Incomplete available-case assessment warns of possible selection bias.
+- `monitor_validation()` provides optional read-only Shiny monitoring. `reproducibility_report()` and `export_validation()` document retained evidence and enable independent archival reassessment.
+
+## Compatibility and documentation
+
+- The German 2018 NO₂ tutorials use bundled teaching data from 200 monitoring stations and the full eligible 2 km deployment grid. Attribution and dataset-specific terms are documented alongside the data.
+- The architecture and contribution guides document the validation workflow for developers. Source modules now have consistent names, function descriptions and a navigable source index.
+- R 4.1 is the core minimum. Optional ecosystems retain their own requirements. Spatial input supports sf POINT, terra SpatVector points and legacy sp point objects. CI covers Windows, Linux and macOS, with a separate hard-dependency check on R 4.1.0.
+- Existing legacy calls retain their historical interface via `sperrorest()` and `sperrorest_legacy()`, with a suppressible migration message. Modern error, aggregation and RNG conventions are documented separately.
+- A reorganized tutorial family covers Meuse, German NO₂ prediction, grouped crop classification, support adjustment, interoperability, persistence and migration. New examples distinguish prediction-task alignment from spatial support adjustment.
+
 # sperrorest 3.0.5
 
 ---

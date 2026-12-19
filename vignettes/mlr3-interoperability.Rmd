@@ -1,0 +1,127 @@
+---
+title: "Using mlr3 with sperrorest"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    css: sperrorest-vignette.css
+    includes:
+      in_header: code-copy.html
+      before_body: branding-logo.html
+bibliography: Biblio.bib
+csl: apa.csl
+link-citations: true
+vignette: >
+  %\VignetteIndexEntry{Using mlr3 with sperrorest}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+packages <- c("sp", "ggplot2", "mlr3", "mlr3tuning", "mlr3pipelines",
+              "mlr3filters", "paradox", "rpart")
+ready <- all(vapply(packages, requireNamespace, logical(1), quietly = TRUE))
+knitr::opts_chunk$set(eval = ready, collapse = TRUE, comment = "#>",
+  fig.width = 7.5, fig.height = 4, fig.align = "center", out.width = "100%", dpi = 120)
+```
+
+```{r availability, echo=FALSE, eval=TRUE, results='asis'}
+if (!ready) cat("Optional packages needed for this example:", paste(packages, collapse = ", "), "\n")
+```
+
+When comparing zinc mapping models, feature screening and tree depth
+are choices made during training. An mlr3 pipeline can make both
+choices inside each geographical training region while sperrorest sets
+aside entire outer blocks for assessment [@LangEtAl2019; @BinderEtAl2021].
+
+Suppose we want to compare a tree with a small set of selected predictors against another model. Choosing predictors or tree depth using all the zinc observations before outer CV would allow information from the outer test responses to influence the model selection. We instead treat the entire selection-and-fitting procedure as the object being validated. mlr3 supplies the graph learner and tuner; sperrorest supplies the outer spatial prediction tasks and retains their predictions.
+
+## Assemble the data and learner
+
+Use the 155 Meuse soil samples and their original identifiers. The study
+measured zinc in the Meuse floodplain [@RikkenVanRijn1993].
+
+```{r data}
+library(sperrorest)
+data("meuse", package = "sp", envir = environment())
+meuse$site <- rownames(meuse)
+library(ggplot2)
+```
+
+A correlation filter ranks three numeric predictors and retains two.
+Place it inside the graph so it is fitted again on each inner training
+set. The tuner compares depths two and four using three inner folds,
+then refits the chosen graph on all available outer training observations.
+
+![Nested resampling within one outer split. Feature screening and tree fitting use the blue observations in each inner fold. The orange observations score the candidates. The chosen graph is fitted on all outer training observations and assessed on the red observations.](images/nested-resampling.png)
+
+::: {.callout}
+**Key concept — nested model selection.** The outer held-out sites stay
+outside feature selection and tuning. Their predictions evaluate the
+complete procedure.
+:::
+
+```{r mlr3-learner, results='hide', message=FALSE}
+library(mlr3)
+library(mlr3pipelines)
+graph <- po("filter", filter = mlr3filters::flt("correlation"), filter.nfeat = 2L) %>>%
+  lrn("regr.rpart", cp = 0, xval = 0L, maxdepth = paradox::to_tune(2L, 4L))
+learner <- mlr3tuning::auto_tuner(
+  tuner = mlr3tuning::tnr("grid_search", resolution = 2L),
+  learner = GraphLearner$new(graph), resampling = rsmp("cv", folds = 3L),
+  measure = msr("regr.rmse"), terminator = mlr3tuning::trm("evals", n_evals = 2L))
+spec <- model_spec_mlr3(learner, response = "zinc", predictors = c("dist", "elev", "x"),
+  packages = "mlr3filters")
+```
+
+The filter is a supervised preprocessing operation: its correlation ranking uses the current training responses. Keeping it inside the graph is therefore essential. `auto_tuner()` handles the candidate evaluation and final refit, while `model_spec_mlr3()` tells sperrorest which response and predictors the learner receives. No separate fitting or feature-screening step on the full dataset is needed.
+
+## Assess predictions in held-out blocks
+
+Build three leave-one-block-out (LOBO) folds from the site coordinates.
+sperrorest supplies one outer training sample at a time to the model.
+
+```{r design}
+design <- validation_design(meuse, c("x", "y"), id = "site", crs = 28992,
+  smp_fun = partition_kmeans, smp_args = list(nfold = 3L, seed1 = 41L))
+```
+
+```{r validation, results='hide', message=FALSE}
+run <- run_validation(design, spec, seed = 41L)
+score <- estimate_performance(run, "rmse")
+held_out <- prediction_table(run)$tasks
+```
+
+Plot zinc predictions against measured concentrations at the outer held-out
+sites. Departures from the diagonal identify the larger prediction errors.
+
+```{r prediction-errors, fig.cap="Held-out Meuse zinc concentrations and predictions. The dashed line marks perfect agreement."}
+ggplot(held_out, aes(observed, prediction)) +
+  geom_abline(colour = "grey50", linetype = "dashed") +
+  geom_point(colour = "#1655C4", alpha = .75) + coord_equal() +
+  labs(x = "Observed zinc (mg/kg)", y = "Predicted zinc (mg/kg)") +
+  theme_minimal()
+```
+
+The pooled outer RMSE is `r if (ready) sprintf("%.0f mg/kg", score$estimates$estimate) else "calculated above"`.
+Several of the highest zinc concentrations are underestimated. This
+score summarizes the workflow across unseen sites, with features and
+tree depth chosen anew for each outer block.
+This example uses random inner folds. Choose inner resampling that
+matches your scientific prediction problem [@VarmaSimon2006].
+
+For fitting options see the [mlr3 book](https://mlr3book.mlr-org.com/).
+For existing external predictions see `?import_mlr3`.
+
+## From validation to final fitting
+
+For deployment, call `fit_model()` on the same model specification and the
+complete training dataset. The declared inner resampling, preprocessing
+and tuning procedure is executed afresh, not replaced by a configuration
+selected in an arbitrary outer fold. The validation scores concern the
+learning procedure under the outer design.
+
+See also the [caret interoperability tutorial](caret-interoperability.html)
+and the [tidymodels interoperability tutorial](tidymodels-interoperability.html) for the
+same separation of inner learning and outer assessment.
+
+## References

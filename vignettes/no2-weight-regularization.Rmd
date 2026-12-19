@@ -1,0 +1,392 @@
+---
+title: "Regularization and higher-dimensional task descriptors"
+subtitle: "Stabilizing target-oriented assessment weights"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    math_method: mathml
+    css: sperrorest-vignette.css
+    includes:
+      in_header: code-copy.html
+      before_body: branding-logo.html
+bibliography: Biblio.bib
+csl: apa.csl
+link-citations: true
+vignette: >
+  %\VignetteIndexEntry{Regularization and higher-dimensional task descriptors}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE, comment = "#>", fig.width = 8, fig.height = 4,
+  out.width = "100%", fig.align = "center", dpi = 120
+)
+ready <- all(vapply(c("sf", "terra", "ggplot2", "units", "glmnet"),
+                    requireNamespace, logical(1), quietly = TRUE))
+knitr::opts_chunk$set(eval = ready)
+```
+
+```{r availability, echo=FALSE, eval=TRUE, results='asis'}
+if (!ready) {
+  cat("This tutorial requires the optional R packages sf, terra, ggplot2, units and glmnet.\n")
+}
+```
+
+The [introductory weighting tutorial](no2-target-weighting.html) used two
+descriptors and a single shrinkage setting. Here we retain the same 200
+monitoring stations, deployment grid and target-informed LMO design, but
+characterize prediction tasks using all five environmental covariates and
+nearest-neighbour prediction distance. We examine how **model regularization**
+and **weight regularization** affect alignment and concentration.
+
+The 2018 German NO₂ example follows @BrenningSuesse2026. Preparation uses
+the [pinned research compendium](https://github.com/alexanderbrenning/TWCVpaper/tree/81ae3097fdf6fde5355d5b170d7f332138b76be6/inst/data_preparation).
+Each eligible 2 km deployment cell has equal mass.
+
+Imagine that one validation observation represents a combination of elevation, population and prediction distance that is common at deployment but rare in the monitoring network. A weighting procedure may give that observation a large fraction of the total assessment mass. Its prediction error can then dominate the reported score. Adding more descriptors can make this problem more pronounced.
+
+There are two distinct places to intervene. Regularizing the domain classifier changes the estimated density ratio. Regularizing the resulting weights changes the assessment masses after estimation, regardless of how the weights were obtained. We will compare these operations without selecting settings on the basis of the environmental prediction errors.
+
+## 1. Set up the task populations
+
+The package includes the station observations and prediction grid. See
+`help("no2_stations", package = "sperrorest")` for variables and data sources.
+(For data sources, attribution and licensing information, see
+`DATA-LICENSES.md` in the installed package.)
+
+```{r data}
+library(sperrorest)
+library(sf)
+library(terra)
+library(ggplot2)
+
+data("no2_stations", package = "sperrorest")
+stations <- no2_stations
+grid <- rast(system.file("extdata", "no2_grid.tif", package = "sperrorest",
+                         mustWork = TRUE))
+predictors <- names(grid)
+
+# An additional descriptor on a compressed population scale.
+stations$log_population <- log1p(stations$pop_dens_local)
+grid$log_population <- log1p(grid$pop_dens_local)
+descriptor_names <- c(predictors, "log_population")
+```
+```{r target}
+# Convert cell centres only for task characterization; retain the raster.
+locations <- st_as_sf(as.points(grid, na.rm = TRUE))
+locations$cell <- cellFromXY(grid, st_coordinates(locations))
+target <- deployment_task(
+  stations, locations, id = "site", newid = "cell",
+  predictors = descriptor_names
+)
+```
+
+
+```{r design}
+design <- target_buffered_lmo_design(
+  stations, target, id = "site", group_size = 5, group_seed = 417,
+  min_train = 150L, seed = 417, predictors = descriptor_names
+)
+```
+
+
+```{r descriptors}
+describe <- function(object) {
+  object <- attach_task_descriptors(
+    object, "distance", characterize_tasks(object, descriptor_neighbours)
+  )
+  attach_task_descriptors(
+    object, "environment",
+    characterize_tasks(object, descriptor_predictors,
+                       list(columns = descriptor_names))
+  )
+}
+target <- describe(target)
+```
+
+```{r validation-descriptors}
+validation <- describe(design)
+shift <- diagnose_shift(validation, target,
+                        descriptors = c("distance", "environment"))
+```
+
+
+```{r fields}
+fields <- c("nn_1_m", "elevation", "distcoast", "log_population", "TRI", "TPI")
+descriptor_labels <- c(nn_1_m = "Prediction distance", elevation = "Elevation",
+  distcoast = "Distance to coast", log_population = "Log local population count",
+  TRI = "Terrain ruggedness", TPI = "Topographic position")
+```
+
+We use the logarithmically compressed population count in place of its
+untransformed counterpart; this avoids including the same information twice.
+The outcome model still uses the original five predictors.
+
+## 2. Calibration and penalized density-ratio models
+
+Calibration balances marginal target-quantile intervals. Adding descriptors
+adds constraints and can increase concentration. Some combinations may be
+infeasible; shrinkage cannot rescue an infeasible calibration fit.
+
+```{r calibration}
+calibration <- weight_calibration(shift,
+  features = setNames(rep("quantile", length(fields)), fields), n_intervals = 3)
+```
+
+When several descriptors are available, forward screening can compare how
+well they distinguish validation from deployment conditions. Here we permit
+at most three descriptors, including the built-in prediction-distance
+column, and calibrate using only the selected terms.
+
+```{r screen-calibration}
+screened <- weight_calibration(shift,
+  features = setNames(rep("quantile", length(fields)), fields), n_intervals = 3,
+  descriptor_selection = "forward", max_descriptors = 3L)
+screened$settings$descriptor_selection$selected
+```
+
+The screen retained prediction distance, log local population count and
+terrain ruggedness. Calibration on these three terms converged. The screen
+ranks descriptors by domain discrimination. It uses no outcomes
+and gives no assurance that the retained descriptors explain prediction loss
+or that using fewer terms improves risk estimation. Check balance on the
+omitted descriptors and weight concentration as well.
+
+Logistic ridge penalties shrink coefficients of standardized
+encoded descriptors [@Friedman2010]. The penalty parameter is selected by
+weighted binomial deviance using grouped inner CV within the classifier's
+outer fitting folds. The default one-standard-error rule favours stronger penalties.
+
+```{r ridge}
+ridge <- weight_density_ratio(shift, features = fields, classifier = "glmnet",
+  classifier_args = list(alpha = 0), seed = 417)
+```
+
+```{r logistic}
+logistic <- weight_density_ratio(shift, features = fields, classifier = "logistic",
+  seed = 417)
+```
+
+All three solutions were feasible. The selected ridge penalties ranged
+from 0.043 to 0.073 across the five classifier folds.
+
+```{r weight-solutions}
+solutions <- list(Calibration = calibration, `Density ratio: logistic` = logistic,
+  `Density ratio: ridge` = ridge)
+```
+
+::: {.callout}
+**Key concept — better domain probabilities can yield worse weights.**
+The unpenalized model had the lower cross-fitted domain Brier score
+(0.106 versus 0.123 for ridge) but assigned 85% of the assessment mass
+to one station. In the two-descriptor audit, broad reliability bins
+concealed substantial overconfidence in the highest-probability tail.
+The odds $p/(1-p)$ amplify small differences near one. Inspect marginal
+and joint alignment, overlap and weight concentration alongside
+classifier scores.
+:::
+
+## 3. Inspect the original weights
+
+```{r original-diagnostics}
+original <- diagnose_shift(validation, target,
+  descriptors = c("distance", "environment"), weights = solutions)
+```
+
+Compare what each set of weights changes, then look for heavy tails
+in the multipliers.
+
+```{r concentration-table}
+concentration <- subset(original$weight_summary, type == "final_mass")
+knitr::kable(concentration[, c("solution", "kish_ess", "observation_kish_ess",
+  "max_share", "observation_max_share")], digits = 3, row.names = FALSE,
+  col.names = c("Solution", "Task ESS", "Case ESS", "Max. task share", "Max. case share"))
+```
+
+Case-level ESS aggregates assessment mass over the tasks belonging to each
+observed case before computing concentration. There is one task per case
+here, so the two ESS curves coincide. In a repeated design they need not.
+
+```{r balance, message=FALSE, fig.height=5, fig.cap="Marginal distributional mismatch in all six descriptors after model-level regularization or calibration."}
+plot_balance(original, fields, statistic = "standardized_wasserstein") +
+  scale_y_discrete(labels = descriptor_labels) + theme_minimal()
+```
+
+```{r weight-distributions, fig.cap="Density of positive weight multipliers on a log scale. Vertical lines represent constant multipliers."}
+plot_weights(original, type = "multiplier", log_scale = TRUE,
+  distribution = "density") + labs(caption = NULL) + theme_minimal()
+```
+
+Read the multiplier plots alongside the alignment diagnostics. A long right tail indicates that some tasks receive much more influence than under equal weighting. A relatively flat domain probability curve, or a good classifier score, cannot by itself establish that the resulting importance weights are reliable.
+
+## 4. Shrinkage paths
+
+Shrinkage mixes each successful normalized solution with the base mass.
+We start every alternative from its original weights rather than applying
+shrinkage successively. Compare the methods over an identical sequence.
+
+```{r shrinkage}
+lambdas <- c(0, .1, .2, .4, .6, .8, 1)
+path <- unlist(lapply(names(solutions), function(method) {
+  w <- lapply(lambdas, function(lambda) {
+    regularize_weights(solutions[[method]], method = "shrinkage", lambda = lambda)
+  })
+  setNames(w, paste(method, lambdas, sep = " | "))
+}), recursive = FALSE)
+```
+
+```{r path-diagnostics}
+path_shift <- diagnose_shift(validation, target,
+  descriptors = c("distance", "environment"), weights = path)
+path_key <- data.frame(solution = names(path),
+  method = rep(names(solutions), each = length(lambdas)),
+  lambda = rep(lambdas, times = length(solutions)))
+ess <- merge(subset(path_shift$weight_summary, type == "final_mass"), path_key)
+balance <- merge(subset(path_shift$marginal, column %in% fields), path_key)
+balance$column <- factor(balance$column, levels = fields)
+```
+
+```{r method-colours}
+method_colours <- c(Calibration = "#26947E", `Density ratio: logistic` = "#D48B24",
+  `Density ratio: ridge` = "#8652AD")
+```
+
+```{r ess-path, fig.cap="Weight concentration as a function of shrinkage. Kish ESS is not the number of independent spatial validation errors."}
+ggplot(ess, aes(lambda, kish_ess, colour = method, linetype = method)) +
+  geom_line(linewidth = .95) + geom_point() +
+  scale_colour_manual(values = method_colours) +
+  labs(x = "Shrinkage", y = "Kish effective sample size",
+       colour = "Method", linetype = "Method") +
+  theme_minimal()
+```
+
+```{r balance-path, fig.height=6, fig.cap="Marginal alignment along each shrinkage path. Compare within descriptors; the paths need not be monotone."}
+ggplot(balance, aes(lambda, standardized_wasserstein, colour = method,
+                    linetype = method)) +
+  geom_line(linewidth = .95) + geom_point() +
+  scale_colour_manual(values = method_colours) +
+  scale_x_continuous(breaks = c(0, 0.5, 1)) +
+  facet_wrap(~ column, labeller = as_labeller(descriptor_labels)) +
+  labs(x = "Shrinkage", y = "Standardized Wasserstein distance",
+       colour = "Method", linetype = "Method") +
+  theme_minimal() + theme(panel.spacing.x = grid::unit(1.2, "lines"))
+```
+
+All panels use the same vertical axis. Each descriptor keeps one
+reference scale across methods and shrinkage levels. The common axis
+makes the comparatively large log-population discrepancy visible.
+
+## 5. Truncation and the effect on performance estimates
+
+Capping extreme multipliers is another way to reduce concentration. Here
+we compare 20% shrinkage with truncation at the 95th percentile of each
+original solution. Neither operation guarantees exact calibration.
+
+```{r truncation}
+shrunk <- lapply(solutions, regularize_weights, method = "shrinkage", lambda = .2)
+truncated <- lapply(solutions, regularize_weights, method = "truncate", quantile = .95)
+names(shrunk) <- paste(names(solutions), "shrinkage 0.2")
+names(truncated) <- paste(names(solutions), "truncated")
+comparison <- c(solutions, shrunk, truncated)
+```
+
+With six descriptors, calibration has an original Kish ESS of 25.1
+and ordinary logistic regression has 1.35. Truncation raises the logistic
+ESS to 35.0. Capping weights can change both concentration and alignment.
+
+An optional ESS-based regularization method finds the smallest shrinkage
+needed to meet a prescribed minimum Kish ESS, if attainable. It does not
+select the statistically optimal ESS. We do not use it to choose a tuning
+parameter here.
+
+```{r fit-model}
+model <- model_spec(lm, formula = reformulate(predictors, response = "z"))
+run <- run_validation(validation, model, response = "z", seed = 41)
+```
+
+```{r rmse-path, fig.cap="Sensitivity of target-oriented RMSE to weight shrinkage. Every point uses the same held-out predictions."}
+score <- estimate_performance(run, "rmse", weights = path,
+                              compatibility = "assumed")
+rmse <- merge(score$estimates, path_key)
+ggplot(rmse, aes(lambda, estimate, colour = method, linetype = method)) +
+  geom_line(linewidth = .95) + geom_point() +
+  scale_colour_manual(values = method_colours) +
+  labs(x = "Shrinkage", y = expression(RMSE~(mu*g/m^3)),
+       colour = "Method", linetype = "Method") + theme_minimal()
+```
+
+Truncation changes the ordinary logistic RMSE from 8.96 to 8.26 µg/m³
+and the ridge RMSE from 8.98 to 8.82 µg/m³. All assessments reuse the
+same held-out predictions from the complete-data linear fits.
+
+Use the alignment and concentration diagnostics to choose a defensible
+regularization strategy, not the smallest estimated RMSE. These paths are
+sensitivity analyses, not statistical confidence intervals. The choice of
+descriptors and empirical overlap remains fundamental [@BrenningSuesse2026].
+
+A defensible choice is one that balances the scientific importance of the descriptors, the attainable overlap, and the influence of individual observations. The plots are intended to expose that trade-off, rather than to prescribe a universal penalty or shrinkage fraction.
+
+## When descriptors are categorical
+
+Land-cover classes, soil mapping units, lithology and hydrogeological
+classes can describe the prediction task even when the outcome model
+uses other predictors. Learners differ in their support for factors.
+The task weights depend on the descriptor distribution, separately from
+how a given learner encodes its predictors.
+
+Inspect `diagnose_shift(...)$categorical_support` before fitting. In each
+represented level, compare eligible task mass, task counts and distinct
+observation counts. Repeated folds can multiply task counts without providing any new
+observations. Balanced repetition with normalized equal masses does not
+change the marginal mass of static categories. The implied marginal multiplier is a
+one-descriptor comparison, not a multivariate weight. Enable the
+opt-in advisory to flag thin support. The following self-contained example
+uses repeated task occurrences from the same case:
+
+```{r categorical-advisory}
+cover_tasks <- function(prefix, cover, cases) {
+  ids <- paste0(prefix, seq_along(cover))
+  list(values = data.frame(task_id = ids, cover = factor(cover,
+      levels = c("crop", "forest", "grass"))),
+    tasks = data.frame(task_id = ids, obs_id = cases),
+    columns = data.frame(column = "cover", definition = "Land cover",
+                         unit = "1", missing = "NA"),
+    definition = "Illustrative land-cover tasks")
+}
+validation_cover <- cover_tasks("v", c(rep("crop", 6), rep("forest", 3), "grass"),
+  c(rep("site-1", 6), "site-2", "site-3", "site-4", "site-5"))
+deployment_cover <- cover_tasks("d", rep(c("crop", "forest", "grass"), c(2, 4, 4)),
+  paste0("cell-", 1:10))
+cover_shift <- (function() {
+  previous <- options(sperrorest.categorical_support = TRUE)
+  on.exit(options(previous))
+  diagnose_shift(validation_cover, deployment_cover)
+})()
+knitr::kable(cover_shift$categorical_support$base$levels[, c("category",
+  "validation_tasks", "validation_observations", "implied_multiplier")],
+  digits = 2, row.names = FALSE)
+```
+
+Six crop tasks represent only one observed case. The advisory highlights
+this distinction without changing the estimator or automatically merging
+categories. The option is restored after the example.
+
+An exact calibration constraint on a rare class may put large mass on
+very few tasks. Several such constraints can be jointly infeasible.
+Ridge can stabilize a domain classifier with many indicators, although
+the current dense encoding becomes more expensive as the number of
+levels grows. It cannot provide empirical evidence for a deployment
+category absent from validation. Consider grouping related classes
+only when their scientific interpretation supports it, and disclose
+the grouping as part of the task definition.
+
+Supervised encoding needs careful separation. Encoding a category by
+its environmental response or residual can leak held-out outcomes
+into assessment weights. Even a domain-label encoding would need
+to be learned exclusively within each fitting partition before
+application to its held-out tasks. The workflow here uses indicators
+and does not use either form of target encoding.
+
+## References
