@@ -8,8 +8,7 @@
 #'  (overall, repetition, or fold). `summary.sperrorestreperror` does the same
 #'  with the pooled error, at the overall or repetition level.
 #'
-#' @importFrom stats IQR kmeans mad median predict
-#' rnorm runif sd terms weighted.mean
+#' @importFrom stats IQR kmeans mad median predict rnorm runif sd terms weighted.mean
 #' @importFrom graphics par plot points
 #' @name summary.sperroresterror
 #' @method summary sperroresterror

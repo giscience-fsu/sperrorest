@@ -168,7 +168,7 @@ Find a module by the work it performs. The function inventory lists the current 
 - [legacy-partition-objects.R](../R/legacy-partition-objects.R#L72) — Coerce, validate and display the nested resampling objects used by the legacy interface.
 - [legacy-processing.R](../R/legacy-processing.R#L12) — Run legacy folds and repetitions, with callback arguments and result structures expected by historic workflows.
 - [legacy-resampling.R](../R/legacy-resampling.R#L55) — Produce the legacy nested train and test list representation and resampling operations used by both established workflows and modern design input.
-- [legacy-summary.R](../R/legacy-summary.R#L51) — Summarize and print legacy error, importance and benchmark objects with their established aggregation conventions.
+- [legacy-summary.R](../R/legacy-summary.R#L50) — Summarize and print legacy error, importance and benchmark objects with their established aggregation conventions.
 - [legacy-tiles.R](../R/legacy-tiles.R#L28) — Convert legacy tile identifiers and find neighbours for spatial tiling and tile bootstrap.
 - [legacy-utils.R](../R/legacy-utils.R#L10) — Support the established execution and resampling paths with input and result helpers.
 
