@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>sperrorest teaching data licensing</title>
+  <style>
+    html {
+      color: #1a1a1a;
+      background-color: #fdfdfd;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 36em;
+      padding-left: 50px;
+      padding-right: 50px;
+      padding-top: 50px;
+      padding-bottom: 50px;
+      hyphens: auto;
+      overflow-wrap: break-word;
+      text-rendering: optimizeLegibility;
+      font-kerning: normal;
+    }
+    @media (max-width: 600px) {
+      body {
+        font-size: 0.9em;
+        padding: 12px;
+      }
+      h1 {
+        font-size: 1.8em;
+      }
+    }
+    @media print {
+      html {
+        background-color: white;
+      }
+      body {
+        background-color: transparent;
+        color: black;
+        font-size: 12pt;
+      }
+      p, h2, h3 {
+        orphans: 3;
+        widows: 3;
+      }
+      h2, h3, h4 {
+        page-break-after: avoid;
+      }
+    }
+    p {
+      margin: 1em 0;
+    }
+    a {
+      color: #1a1a1a;
+    }
+    a:visited {
+      color: #1a1a1a;
+    }
+    img {
+      max-width: 100%;
+    }
+    svg {
+      height: auto;
+      max-width: 100%;
+    }
+    h1, h2, h3, h4, h5, h6 {
+      margin-top: 1.4em;
+    }
+    h5, h6 {
+      font-size: 1em;
+      font-style: italic;
+    }
+    h6 {
+      font-weight: normal;
+    }
+    ol, ul {
+      padding-left: 1.7em;
+      margin-top: 1em;
+    }
+    li > ol, li > ul {
+      margin-top: 0;
+    }
+    blockquote {
+      margin: 1em 0 1em 1.7em;
+      padding-left: 1em;
+      border-left: 2px solid #e6e6e6;
+      color: #606060;
+    }
+    code {
+      font-family: Menlo, Monaco, Consolas, 'Lucida Console', monospace;
+      font-size: 85%;
+      margin: 0;
+      hyphens: manual;
+    }
+    pre {
+      margin: 1em 0;
+      overflow: auto;
+    }
+    pre code {
+      padding: 0;
+      overflow: visible;
+      overflow-wrap: normal;
+    }
+    .sourceCode {
+     background-color: transparent;
+     overflow: visible;
+    }
+    hr {
+      border: none;
+      border-top: 1px solid #1a1a1a;
+      height: 1px;
+      margin: 1em 0;
+    }
+    table {
+      margin: 1em 0;
+      border-collapse: collapse;
+      width: 100%;
+      overflow-x: auto;
+      display: block;
+      font-variant-numeric: lining-nums tabular-nums;
+    }
+    table caption {
+      margin-bottom: 0.75em;
+    }
+    tbody {
+      margin-top: 0.5em;
+      border-top: 1px solid #1a1a1a;
+      border-bottom: 1px solid #1a1a1a;
+    }
+    th {
+      border-top: 1px solid #1a1a1a;
+      padding: 0.25em 0.5em 0.25em 0.5em;
+    }
+    td {
+      padding: 0.125em 0.5em 0.25em 0.5em;
+    }
+    header {
+      margin-bottom: 4em;
+      text-align: center;
+    }
+    #TOC li {
+      list-style: none;
+    }
+    #TOC ul {
+      padding-left: 1.3em;
+    }
+    #TOC > ul {
+      padding-left: 0;
+    }
+    #TOC a:not(:hover) {
+      text-decoration: none;
+    }
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+</head>
+<body>
+<h1 id="data-sources-attribution-and-reuse--german-no₂-tutorial">Data
+sources, attribution and reuse — German NO₂ tutorial</h1>
+<p>The sperrorest software is licensed under GPL-3. The bundled teaching
+datasets incorporate material from several third-party sources and are
+subject to the respective data reuse conditions documented below. In
+particular, the GISCO-derived population predictor is provided for
+non-commercial use only.</p>
+<h2 id="data-and-processing">Data and processing</h2>
+<p>The teaching files are <code>data/no2_stations.rda</code> (an sf
+point dataset) and <code>inst/extdata/no2_grid.tif</code> (the lossless
+five-band predictor grid). They contain a reproducibly selected subset
+of 200 monitoring stations and 88,447 eligible prediction cells on a 2
+km grid (WGS 84 / UTM zone 32N, EPSG:32632). The parent analysis
+contains 503 complete monitoring records. The response is annual mean
+NO₂ concentration in 2018 (µg/m³). The station sample was drawn after
+complete-case filtering using seed 417 and kept in original order. The
+grid retains the original eligible-cell mask, including exclusions based
+on auxiliary layers. Original third-party downloads and intermediate
+products remain outside the package.</p>
+<p>Source and preparation history: <a
+href="https://doi.org/10.5281/zenodo.20090837">TWCV research
+compendium</a>, <a
+href="https://github.com/alexanderbrenning/TWCVpaper/tree/81ae3097fdf6fde5355d5b170d7f332138b76be6/inst/data_preparation">pinned
+preparation documentation</a>. The sperrorest source repository retains
+the preparation script under
+<code>data-raw/prepare-no2-tutorial.R</code> and documentation under
+<code>dev-notes/</code>. Load the stations with
+<code>data("no2_stations", package = "sperrorest")</code> and locate the
+raster with
+<code>system.file("extdata", "no2_grid.tif", package = "sperrorest")</code>.
+Use <code>help("no2_stations")</code> and <code>help("no2_grid")</code>
+for fields, units and sources.</p>
+<h2 id="air-quality-and-station-locations">Air quality and station
+locations</h2>
+<p>Source: Umweltbundesamt (UBA), archived annual NO₂ statistics for
+2018 (<code>no2_2018.xlsx</code> in the compendium), and historical
+station metadata <code>Bericht_EU_Meta_Stationen.csv</code> (downloaded
+10 December 2018 according to the source documentation). Annual
+statistics were joined to station metadata by station code, projected,
+supplemented with raster predictors and filtered for complete cases.</p>
+<ul>
+<li><a
+href="https://luftdaten.umweltbundesamt.de/api-proxy/annualbalances/csv?component=5&amp;year=2018&amp;lang=de">Current
+annual statistics API (alternative access route)</a></li>
+<li><a
+href="https://data.gov.de/suche/daten/luftdaten-deutschland-api-air-data-germany-api?ids=9af90d3c-5cfa-41b9-af4e-c0a6000a83a0">Official
+air data catalogue</a></li>
+<li><a href="https://www.govdata.de/dl-de/by-2-0">Datenlizenz
+Deutschland – Namensnennung – Version 2.0</a></li>
+</ul>
+<p>Attribution: Umweltbundesamt (UBA), Luftdaten Deutschland, annual NO₂
+statistics 2018 and monitoring-station metadata; dl-de/by-2-0. Modified
+by the sperrorest/TWCV authors as described above. The current API
+catalogue confirms the licence; the historical metadata export is
+identified as having the same licence in the supplied source
+documentation, but its original notice has not been independently
+recovered.</p>
+<h2 id="elevation-and-terrain">Elevation and terrain</h2>
+<p>U.S. Geological Survey (USGS), EROS, Global Topographic 30 Arc-Second
+Digital Elevation Model (GTOPO30), 1996. <a
+href="https://doi.org/10.5066/F7DF6PQS">DOI</a>. <a
+href="https://data.usgs.gov/datacatalog/data/USGS%3AEROS5e83a205d69371bb">USGS
+public-domain record</a>.</p>
+<p>Source tile <code>gt30w020n90.tif</code> was resampled by bilinear
+interpolation. Derived layers include elevation, mean absolute elevation
+difference in a 3 × 3 window (TRI, capped at 100 m), and central
+elevation minus neighbourhood mean (TPI, truncated to ±100 m).
+Attribution: USGS EROS, GTOPO30; modified. Public domain source.</p>
+<h2 id="land-cover-and-distance-to-coast">Land cover and distance to
+coast</h2>
+<p>CORINE Land Cover 2018, 100 m raster, V2020_20u1, European Union
+Copernicus Land Monitoring Service / European Environment Agency. <a
+href="https://land.copernicus.eu/en/products/corine-land-cover/clc2018">Dataset</a>,
+<a
+href="https://doi.org/10.2909/960998c1-1870-4e82-8051-6485205ebbac">DOI</a>,
+<a href="https://land.copernicus.eu/en/data-policy">data policy</a>.</p>
+<p>Land cover was resampled by nearest-neighbour interpolation; distance
+to coast is raster distance to classes 42, 43 and 44 in the current
+preparation code. Generated using European Union's Copernicus Land
+Monitoring Service information; <a
+href="https://doi.org/10.2909/960998c1-1870-4e82-8051-6485205ebbac">https://doi.org/10.2909/960998c1-1870-4e82-8051-6485205ebbac</a>.
+Modified by the authors. No EU endorsement is implied. The upstream
+documentation also identifies CC BY 4.0; the provider's open-data policy
+and attribution terms are retained here.</p>
+<h2 id="population-data-jrc-geostat-2018">Population data (JRC-GEOSTAT
+2018)</h2>
+<p><strong>Source:</strong> European Commission (Eurostat, Joint
+Research Centre and DG Regional Policy – REGIO-GIS).</p>
+<ul>
+<li><a
+href="https://ec.europa.eu/eurostat/web/gisco/geodata/grids">GISCO
+reference grids</a></li>
+<li><a
+href="https://gisco-services.ec.europa.eu/grid/GISCO_grid_metadata.pdf">Grid
+metadata</a></li>
+<li><a
+href="https://gisco-services.ec.europa.eu/pub/population-grid/2018/v2021.02.10/JRC-GEOSTAT_2018_TechnicalFactsheet.pdf">2018
+technical fiche, 29 March 2021</a></li>
+<li><a
+href="https://ec.europa.eu/eurostat/web/gisco/geodata/population-distribution">Dataset-specific
+terms</a></li>
+<li><a
+href="https://ec.europa.eu/eurostat/help/copyright-notice">Eurostat
+general reuse policy</a></li>
+<li><a
+href="https://eur-lex.europa.eu/eli/dec/2011/833/oj/eng">Commission
+Decision 2011/833/EU</a></li>
+</ul>
+<p>The population predictor (<code>pop_dens_local</code>) is derived
+from the JRC-GEOSTAT 2018 population estimates distributed through the
+GISCO 2 km reference grid. The data were reprojected, rasterized and
+spatially smoothed using a weighted 3 × 3 moving window.</p>
+<p>The source attribute is <code>TOT_P_2018</code>. The underlying 1 km
+product is version 2021.02.10. The exact historical 2 km download
+revision is unconfirmed. The German 2018 estimates were derived partly
+from GEOSTAT 2011. The preparation transformed the 2 km grid centroids
+to EPSG:32632 and used the kernel (1,2,1; 2,4,2; 1,2,1)/16. The
+resulting predictor represents a locally smoothed population count. Some
+tutorials use its log1p transformation.</p>
+<p>The original population grid is not redistributed with
+sperrorest.</p>
+<p>The GISCO-derived population data included in
+<code>no2_stations</code> and <code>no2_grid.tif</code> are provided for
+non-commercial use only. The original source must be acknowledged.</p>
+<p>This restriction applies to the GISCO-derived population data, not to
+the sperrorest software, which is licensed under GPL-3.</p>
+<p>The European Commission and Eurostat are not responsible for the
+modifications or subsequent use of these data.</p>
+<h2 id="national-boundary--spatial-mask">National boundary / spatial
+mask</h2>
+<p>Historical script <code>01_prepare.R</code> reads
+<code>Germany_polygon/Germany.shp</code> from the saved
+<code>Germany_polygon.zip</code>. Its German feature matches the TM
+World Borders 0.3 attributes and bounds, but its generalized geometry
+has 1,456 coordinate rows compared with 2,157 in the registered 0.3
+example. The exact upstream release and generalization procedure remain
+unverified. TM World Borders 0.3 is attributed to Bjørn Sandvik,
+Schuyler Erle and Sean Gilles under <a
+href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>;
+see <a
+href="https://search.r-project.org/CRAN/refmans/prevR/html/TMWorldBorders.html">prevR
+dataset documentation</a>. The package does not contain the original
+polygon. The retained raster mask derives from the boundary. The
+attribution and any ShareAlike obligations for the mask remain to be
+confirmed.</p>
+<p>Ecuador and Maipo are inherited datasets with separate provenance and
+reuse questions.</p>
+</body>
+</html>
