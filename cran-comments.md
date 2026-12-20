@@ -35,9 +35,11 @@ both NO₂ teaching datasets, as well as Ecuador and Maipo. The focused
 mlr3spatiotempcv 2.3.5 comparison passed 14 expectations and matched the
 retained sperrorest 3.0.5 baseline for tile-resampling behavior.
 
-## Pending platform verification
+## Cross-platform verification
 
-Current-R checks on Windows, Linux and macOS, the R-devel submission
-check, and the R 4.1 core-floor check remain pending. Update this draft
-with their results and the identity of the archive intended for submission.
-Earlier local verification results apply to their respective archives.
+The initial publication-branch run found a CAST 1.1.2 vignette
+compatibility issue and two stale test fixtures affecting the parallel
+suite and the Windows R 4.1 smoke check. The corrections passed focused
+checks. See the [initial GitHub Actions run](https://github.com/giscience-fsu/sperrorest/actions/runs/50551166956).
+Record the corrective run and the exact CRAN submission archive before
+submission. Earlier local checks apply to their respective archives.

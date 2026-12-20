@@ -38,6 +38,8 @@ test_that("missing CAST and future optimization status have explicit outcomes", 
   expect_error(knndm_design(d, NULL, c("x", "y")), "optional package CAST.*knndm_design")
   expect_identical(cast_status("knndm", "2.0.0", list(q = 7L), character()),
                    "optimization_unverified")
+  expect_identical(cast_status("knndm", "1.1.2", list(q = 7L), character()),
+                   "optimization_unverified")
   expect_identical(cast_status("knndm", "2.0.0", list(q = "random CV"), character()),
                    "random_cv_fallback")
   expect_identical(cast_status("knndm", "1.0.3", list(),
@@ -117,7 +119,7 @@ test_that("kNNDM preserves the seeded backend folds and distinguishes random fal
   original <- if (exists(".Random.seed", .GlobalEnv, inherits = FALSE)) .Random.seed else NULL
   run <- function(...) knndm_design(d, target, c("x", "y"), crs = 3857,
     cast_args = list(k = 3), seed = 12L, ...)
-  a <- suppressMessages(run())
+  expect_no_warning(a <- suppressMessages(run()))
   expect_identical(RNGkind(), before)
   after <- if (exists(".Random.seed", .GlobalEnv, inherits = FALSE)) .Random.seed else NULL
   expect_identical(after, original)
@@ -130,13 +132,20 @@ test_that("kNNDM preserves the seeded backend folds and distinguishes random fal
   expect_identical(suppressMessages(run())$tasks, a$tasks)
   expect_true(all(vapply(a$partitions[[1]], function(fold) is_exclusion_membership(fold$train),
                          logical(1))))
-  if (utils::packageVersion("CAST") == "1.0.3") {
+  if (as.character(utils::packageVersion("CAST")) %in% c("1.0.3", "1.1.2")) {
     expect_identical(a$diagnostics$cast$status, "random_cv_fallback")
     expect_match(a$diagnostics$cast$backend$conditions$messages, "random CV")
     expect_error(suppressMessages(run(allow_fallback = FALSE)), "random_cv_fallback")
-    b <- knndm_design(d, cast_target(d, far = TRUE), c("x", "y"), crs = 3857,
-      cast_args = list(k = 3), allow_fallback = FALSE)
+
+    far <- cast_target(d, far = TRUE)
+    p_far <- sf::st_as_sf(as.data.frame(far$locations$xy), coords = c("x", "y"), crs = 3857)
+    backend_far <- with_design_seed(12L, CAST::knndm(d_sf, predpoints = p_far, k = 3))
+    expect_no_warning(b <- knndm_design(d, far, c("x", "y"), crs = 3857,
+      cast_args = list(k = 3), seed = 12L, allow_fallback = FALSE))
+    folds_far <- replay_validation_design(b)$partitions[[1]]
     expect_identical(b$diagnostics$cast$status, "optimized")
+    expect_identical(lapply(folds_far, `[[`, "train"), backend_far$indx_train)
+    expect_identical(lapply(folds_far, `[[`, "test"), backend_far$indx_test)
   }
 })
 

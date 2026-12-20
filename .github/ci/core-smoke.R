@@ -13,17 +13,26 @@ stopifnot(inherits(no2_stations, "sf"), nrow(no2_stations) == 200L,
 
 expect_missing_backend <- function(expr, package) {
   error <- tryCatch(force(expr), error = identity)
-  stopifnot(inherits(error, "error"), grepl(package, conditionMessage(error), fixed = TRUE))
+  if (!inherits(error, "error")) {
+    stop("Expected an error for missing optional package ", package,
+         ", but the expression completed.", call. = FALSE)
+  }
+  actual <- conditionMessage(error)
+  if (!grepl(package, actual, fixed = TRUE) || !grepl("optional|is required", actual)) {
+    stop("Expected an error for missing optional package ", package,
+         ". Actual error: ", actual, call. = FALSE)
+  }
 }
 
 expect_missing_backend(model_spec_mlr3(NULL, "z"), "mlr3")
 expect_missing_backend(import_mlr3(NULL, NULL, NULL, "z"), "mlr3")
 expect_missing_backend(import_caret(NULL, NULL, NULL, "z"), "caret")
 expect_missing_backend(import_tidymodels(NULL, NULL, NULL, "z"), "tune")
-expect_missing_backend(nndm_design(NULL, NULL), "CAST")
 expect_missing_backend(plot_shift(NULL, "x"), "ggplot2")
 
 d <- data.frame(id = letters[1:6], x = 1:6, y = 0, feature = (1:6) + 0.25, z = (1:6)^2)
+# Supply coordinates so the spatial input check reaches the CAST dependency check.
+expect_missing_backend(nndm_design(d, NULL, coords = c("x", "y")), "CAST")
 design <- validation_design(d, c("x", "y"), id = "id", predictors = "feature", partitions = list(
   west = list(train = 1:4, test = 5:6),
   east = list(train = 3:6, test = 1:2)

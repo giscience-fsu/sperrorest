@@ -2,8 +2,8 @@
 
 This guide is for R developers working on spatial and deployment-oriented
 validation. Start with the overview and worked example. Use the
-[source navigation index](dev-notes/m10-source-index.md) to find implementation
-files and the [function inventory](dev-notes/m10-function-inventory.tsv) to
+[source navigation index](dev-notes/source-index.md) to find implementation
+files and the [function inventory](dev-notes/function-inventory.tsv) to
 locate individual definitions. See [Contributing](CONTRIBUTING.md) for
 development and verification practices.
 
@@ -312,6 +312,8 @@ whether a row can contribute. Under strict assessment, positive selected
 mass lost to ineligibility makes the corresponding statistic undefined.
 Available-case assessment conditions on retained mass and reports losses.
 A pooled metric is computed from all retained task rows together.
+Record the normalization, treatment of missing mass and aggregation used
+by each assessment.
 Equal-group and mass-group summaries combine group-specific metrics;
 averaging split RMSE values is generally different from a pooled RMSE.
 
@@ -332,7 +334,12 @@ necessarily `Var(D)`. These are population moment relationships, not
 individual residual corrections. In the integrated assessment, the
 moments and assumptions must correspond to the same weighted eligible
 population. Consult `support-adjustment.R` and `performance-support.R`
-for the metric-specific formulas and admissibility rules.
+for the metric-specific formulas and admissibility rules. Keep raw
+predictions and references available when storing weights, support inputs
+and adjusted results. Derive and independently verify weighted support
+adjustments for each metric. Applying weights and applying a support
+correction need not commute, and residual task-distribution shift may
+still affect the result.
 
 Probabilistic assessment instead uses declared quantiles, intervals or
 predictive distribution parameters on the recorded response scale.
@@ -387,7 +394,11 @@ inclusion of native data and retained artifacts is controlled separately.
 Review sensitive response values, identifiers and declared metadata
 before sharing. A checksum detects changes in the bytes and does not
 establish authorship, scientific validity or reproducibility of the
-complete upstream workflow.
+complete upstream workflow. In particular, repeatable computation does
+not establish scientific validity. Record which details were verified,
+declared by the analyst or could not be established. Archive enough
+information to reassess without refitting and check the data, model
+implementation and settings before reuse.
 
 ## Legacy implementation
 
@@ -406,7 +417,13 @@ in error signs, event orientation and aggregation.
   Return a keyed `values` table and a `columns` table with definitions,
   units and missing-value meaning. Declare which inputs it relies on
   according to the public help. Compare the same definition and
-  preprocessing across task populations. Read `descriptor_training_size()`
+  preprocessing across task populations. Geographic, feature-space and
+  covariance-based descriptors can coexist. Keep distance calculations
+  separate from descriptor aggregation. Record any reference-model
+  provenance with the descriptor, and avoid using held-out responses.
+  Comparing descriptors does not require a single difficulty score or
+  assume that loss is monotone in a descriptor. Conditional error
+  modeling is outside the public interface. Read `descriptor_training_size()`
   for a compact built-in example.
 - **Resampling.** A function supplied as `smp_fun` to
   `validation_design()` can produce ordinary train and test membership
@@ -466,9 +483,9 @@ when training membership changes. Read `descriptor-characterization.R` for
 validation of callback outputs and `descriptor-specifications.R` for further
 built-in examples.
 
-The [source navigation index](dev-notes/m10-source-index.md) covers every
-production R file. The [function inventory](dev-notes/m10-function-inventory.tsv)
+The [source navigation index](dev-notes/source-index.md) covers every
+production R file. The [function inventory](dev-notes/function-inventory.tsv)
 includes directly named local functions and syntactic calls to package
-functions. The [cross-subsystem call index](dev-notes/m10-cross-subsystem-calls.tsv)
+functions. The [cross-subsystem call index](dev-notes/cross-subsystem-calls.tsv)
 collects callees shared across modules. It cannot infer dynamic dispatch, callback globals, function
 values returned by factories or the behavior of optional learners.

@@ -171,8 +171,8 @@ audit_source <- function(write = FALSE) {
   exports <- sub("^export\\(([^)]+)\\)$", "\\1", grep("^export\\(", namespace, value = TRUE))
   methods <- sub("^S3method\\(([^,]+),([^,]+)\\)$", "\\1.\\2",
                  grep("^S3method\\(", namespace, value = TRUE))
-  mapping <- utils::read.delim("dev-notes/m10-source-file-map.tsv", fileEncoding = "UTF-8")
-  stopifnot(setequal(basename(files), mapping$new_file))
+  mapping <- utils::read.delim("dev-notes/source-modules.tsv", fileEncoding = "UTF-8")
+  stopifnot(setequal(basename(files), mapping$file))
   first_lines <- vapply(files, readLines, character(1), n = 1L, encoding = "UTF-8")
   file_gaps <- basename(files[!grepl("^# [[:alpha:]]", first_lines)])
   rows <- unlist(lapply(files, inspect_file, exports = exports, methods = methods),
@@ -185,7 +185,7 @@ audit_source <- function(write = FALSE) {
     signature = field("signature"), syntactic_package_calls = vapply(calls, paste, "", collapse = " "),
     header = field("header"), documentation = field("documentation"))
   stopifnot(all(c(exports, methods) %in% inv$name[!nzchar(inv$enclosing)]))
-  inv$subsystem <- mapping$subsystem[match(inv$file, mapping$new_file)]
+  inv$subsystem <- mapping$subsystem[match(inv$file, mapping$file)]
   inv$role <- function_roles(inv)
   inv <- inv[c("subsystem", "file", "start", "name", "enclosing", "visibility", "role",
                "signature", "syntactic_package_calls", "header", "documentation")]
@@ -199,7 +199,7 @@ audit_source <- function(write = FALSE) {
   }))
   links <- unique(links[which(links$caller_subsystem != links$callee_subsystem), ])
   links <- links[with(links, order(caller_subsystem, callee_subsystem, callee, method = "radix")), ]
-  index_path <- "dev-notes/m10-source-index.md"
+  index_path <- "dev-notes/source-index.md"
   index <- source_index(index_path, basename(files), inv)
   print(table(inv$visibility, inv$documentation))
   cat(length(files), "modules,", nrow(inv), "named functions,",
@@ -216,8 +216,8 @@ audit_source <- function(write = FALSE) {
       utils::write.table(value, file.path("dev-notes", name), sep = "\t", row.names = FALSE,
                          quote = TRUE, qmethod = "double", fileEncoding = "UTF-8")
     }
-    write_index(inv, "m10-function-inventory.tsv")
-    write_index(links, "m10-cross-subsystem-calls.tsv")
+    write_index(inv, "function-inventory.tsv")
+    write_index(links, "cross-subsystem-calls.tsv")
     writeLines(enc2utf8(index), index_path, useBytes = TRUE)
   }
   if (length(file_gaps) || any(weak)) {

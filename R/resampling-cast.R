@@ -90,8 +90,8 @@ knndm_design <- function(data, target, coords = NULL, id = NULL, crs = NULL,
 # Check availability without attaching CAST to the caller's search path.
 cast_namespace_available <- function() requireNamespace("CAST", quietly = TRUE)
 
-# Check the optional CAST version before resolving the exported algorithm and
-# the settings relevant to its installed implementation.
+# Resolve the CAST algorithm and its distance-space argument. Some versions
+# retain space as a deprecated alias, so prefer an explicit dist_space formal.
 load_cast_backend <- function(method) {
   if (!cast_namespace_available()) {
     stop("The optional package CAST (1.0.3 or later) is required for ", method, "_design().")
@@ -101,10 +101,12 @@ load_cast_backend <- function(method) {
     stop("Installed CAST ", version, " does not provide the required ", method, " interface.")
   }
   fun <- getExportedValue("CAST", method)
-  if (!all(c("tpoints", "predpoints", "space") %in% names(formals(fun)))) {
+  arguments <- names(formals(fun))
+  space_argument <- intersect(c("dist_space", "space"), arguments)
+  if (!all(c("tpoints", "predpoints") %in% arguments) || !length(space_argument)) {
     stop("Incompatible ", method, " interface in CAST ", version, ".")
   }
-  list(fun = fun, version = as.character(version))
+  list(fun = fun, version = as.character(version), space_argument = space_argument[[1L]])
 }
 
 # Reject unsupported CAST options and record the effective selection against
@@ -165,13 +167,18 @@ cast_points <- function(registry, crs) {
 # Distinguish a backend fallback to random CV from a returned
 # distance-matching partition.
 cast_status <- function(method, version, result, conditions) {
-  random <- identical(result$q, "random CV") ||
+  grouping <- result[["q"]]
+  random <- identical(grouping, "random CV") ||
     any(grepl("random CV assignment is returned", conditions, ignore.case = TRUE))
   if (random) {
     return("random_cv_fallback")
   }
-  if (method == "knndm" && version == "1.0.3" && is.numeric(result$q) &&
-      length(result$q) == 1L && is.finite(result$q) && result$q > 0) {
+  # These CAST releases use a positive numeric q for the selected grouping.
+  # CAST 1.1.2 also reports the distance space used to obtain that grouping.
+  known_knndm <- version == "1.0.3" ||
+    (version == "1.1.2" && identical(result[["dist_space"]], "geographical"))
+  if (method == "knndm" && known_knndm && is.numeric(grouping) &&
+      length(grouping) == 1L && is.finite(grouping) && grouping > 0) {
     return("optimized")
   }
   if (method == "nndm" && version == "1.0.3") {
@@ -213,7 +220,8 @@ build_cast_design <- function(method, data, target, coords, id, crs, cast_args, 
   distribution <- cast_target_distribution(registry, target, allow_reorder)
   crs <- sf::st_crs(registry$crs[["wkt"]])
   points <- list(tpoints = cast_points(registry, crs),
-                 predpoints = cast_points(target$locations, crs), space = "geographical")
+                 predpoints = cast_points(target$locations, crs))
+  points[[backend$space_argument]] <- "geographical"
   conditions <- list(messages = character(), warnings = character())
   result <- with_design_seed(seed, withCallingHandlers(
     do.call(backend$fun, c(points, cast_args)),

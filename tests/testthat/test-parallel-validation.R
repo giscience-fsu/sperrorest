@@ -9,10 +9,25 @@ parallel_fixture <- function() {
 
 parallel_options <- function(size = 1L) list(backend = "future", batch_size = size)
 
+# These stateless callbacks need base R and stats. Avoid capturing the test
+# frame, which can contain a future plan with a live worker reference.
+parallel_stochastic_spec <- function(retain = character()) {
+  fit <- function(data) stats::runif(1)
+  predict <- function(object, newdata) object + stats::rnorm(nrow(newdata))
+  environment(fit) <- environment(predict) <- baseenv()
+  model_spec(fit, response = "z", pred_fun = predict, retain = retain)
+}
+
+# Include the recorded job keys, stages and conditions in CI failure output.
+expect_no_parallel_failures <- function(run) {
+  failures <- run$scheduling$failures
+  details <- if (length(failures)) paste(capture.output(dput(failures)), collapse = "\n")
+  expect_true(length(failures) == 0L, info = details)
+}
+
 test_that("scheduling and retention do not change controlled scientific results", {
   d <- parallel_fixture()
-  spec <- model_spec(function(data) stats::runif(1), response = "z",
-    pred_fun = function(object, newdata) object + stats::rnorm(nrow(newdata)))
+  spec <- parallel_stochastic_spec()
   models <- list(a = spec, b = spec)
   expect_error(run_validation(d, spec, execution = parallel_options(0)), "positive integer")
   previous <- future::plan(future::multisession, workers = 2L)
@@ -28,7 +43,7 @@ test_that("scheduling and retention do not change controlled scientific results"
   expect_identical(.Random.seed, state)
   expect_identical(future::plan(), policy)
   expect_identical(a$scheduling$backend, "future")
-  expect_length(a$scheduling$failures, 0)
+  expect_no_parallel_failures(a)
   expect_identical(a$id, serial$id)
   expect_identical(b$id, serial$id)
   expect_true(any(vapply(a$scheduling$batches, function(x) isTRUE(x$worker$cache_reused), logical(1))))
@@ -54,8 +69,7 @@ test_that("scheduling and retention do not change controlled scientific results"
   if (!nzchar(Sys.getenv("_R_CHECK_LIMIT_CORES_"))) {
     future::plan(future::multisession, workers = 3L)
   }
-  retained <- model_spec(function(data) stats::runif(1), response = "z",
-    pred_fun = function(object, newdata) object + stats::rnorm(nrow(newdata)), retain = "model")
+  retained <- parallel_stochastic_spec(retain = "model")
   c <- run_validation(d, list(a = retained, b = spec), seed = 41L, execution = parallel_options(2L))
   extra <- run_validation(d, list(a = retained, b = spec), seed = 41L, training_predictions = TRUE,
     execution = parallel_options(2L))
@@ -84,7 +98,7 @@ test_that("scheduling and retention do not change controlled scientific results"
     learner <- model_spec_mlr3("regr.featureless", "z", predictors = "x")
     mlr_serial <- run_validation(d, learner, seed = 41L)
     mlr_worker <- run_validation(d, learner, seed = 41L, execution = parallel_options(2L))
-    expect_length(mlr_worker$scheduling$failures, 0)
+    expect_no_parallel_failures(mlr_worker)
     expect_identical(mlr_worker$id, mlr_serial$id)
     expect_equal(values(mlr_worker, "model"), rep(c(11, 29 / 3, 25 / 3, 7), each = 2))
   }
@@ -191,7 +205,7 @@ test_that("failed future batches preserve split records and independent successe
   environment(pred) <- baseenv()
   spec <- model_spec(fit, response = "z", pred_fun = pred)
   same_batch <- run_validation(d, spec, seed = 17L, execution = parallel_options(3L))
-  expect_length(same_batch$scheduling$failures, 0)
+  expect_no_parallel_failures(same_batch)
   expect_identical(same_batch$predictions$model$records[[2]]$phases$test_prediction$status, "failed")
   expect_true(all(same_batch$predictions$model$coverage$returned[5:8]))
 })

@@ -3,8 +3,8 @@
 Development uses normal R package tools. Start with the
 [architecture guide](ARCHITECTURE.md), which traces an experiment from
 resampling through assessment. Use the
-[source navigation index](dev-notes/m10-source-index.md) and
-[function inventory](dev-notes/m10-function-inventory.tsv) to find a module
+[source navigation index](dev-notes/source-index.md) and
+[function inventory](dev-notes/function-inventory.tsv) to find a module
 or definition. [Development resources](DEVELOPMENT.md) links to the
 archive schema, tutorial guidance and data preparation.
 
@@ -34,8 +34,10 @@ testthat::test_file("tests/testthat/test-validation-runner.R")
 
 Use the designated development branch. Preserve other contributors'
 working changes and obtain approval before modifying a public interface
-or serialized representation. Follow the repository's commit and
-publication instructions.
+or serialized representation. Leave changes unstaged unless the
+maintainer authorizes a commit, and obtain separate authorization for a
+push or publication. Keep private research materials and development
+records out of the public tree.
 
 ## Organize and document source
 
@@ -53,13 +55,20 @@ explains responsibility as well as arguments. A private helper usually
 needs an ordinary comment. Add details about inputs, return shape, units,
 row ordering, RNG scope and side effects where these matter to a caller.
 Use inline comments for numerical decisions and nonobvious indexing.
+Keep error and warning conditions visible unless there is a documented
+reason to handle them differently.
 Identify an archived format by the fields or behavior it preserves.
 Use the [developer documentation](DEVELOPMENT.md) for supporting technical resources.
 
 Write explicit braces around conditional statements and loops in new
 code. Keep optional backends behind namespace checks. Keep help examples
 short and use [the vignette style guide](dev-notes/vignette-style-guide.md)
-when revising tutorial material.
+when revising tutorial material. Cite primary scientific work in roxygen
+and tutorial prose, including the target-weighted cross-validation paper
+where it supplies the method. Distinguish software and implementation
+references from methodological attribution. Keep DOI, publication status
+and author information consistent with the bibliography and
+`inst/CITATION`.
 
 ## Protect the scientific interpretation
 
@@ -109,7 +118,10 @@ after `pkgload::load_all()`, run
 specific runner change. Add or update focused tests for failures, missing
 values, degenerate cases and the intended scientific calculation.
 Use a fresh worker session when changing transport, RNG or namespace
-loading. Keep regression assertions and backend audits out of visible
+loading. For persistence changes, exercise relevant interruption, resume,
+invalidation, duplicate-record, corruption and concurrent Windows cases.
+Check that serial and parallel execution agree where the learning
+procedure controls randomness. Keep regression assertions and backend audits out of visible
 tutorial examples.
 
 - **Targeted verification.** Match checks to the change. For documentation
