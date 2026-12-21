@@ -1,5 +1,16 @@
 <!-- NEWS.md is maintained by https://cynkra.github.io/fledge, do not edit -->
 
+# sperrorest 4.0.0.9000
+
+- Built-in descriptors compare only the predictor inputs they use. Diagnostics
+  identify incompatible descriptor fields. Stored descriptor identifiers are
+  preserved.
+- Target-buffered LOO and LMO optionally match distances on a log1p scale.
+  Physical distances and default selections are unchanged. Generation records
+  identify the objective, and diagnostics show Wasserstein mismatch on both scales.
+- Highlight the scientific foundations of target-weighted validation and
+  spatial hyperparameter tuning.
+
 # sperrorest 4.0.0
 
 ## A new validation framework

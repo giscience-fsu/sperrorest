@@ -4,7 +4,7 @@
 # Each reference is removed when the common threshold reaches its minimum
 # lag to any test point. Ordered by that lag, all candidates retain suffixes.
 # Suffix minima give each test point's realized distances for every candidate.
-lmo_search_thresholds <- function(distance, lag, desired, mass, min_train) {
+lmo_search_thresholds <- function(distance, lag, desired, mass, min_train, metric = identity) {
   ordered <- order(lag, method = "radix")
   sorted <- lag[ordered]
   removed <- c(0L, which(!duplicated(sorted, fromLast = TRUE)))
@@ -14,11 +14,11 @@ lmo_search_thresholds <- function(distance, lag, desired, mass, min_train) {
     suffix_min <- rev(cummin(rev(distance[i, ordered])))
     realized[i, ] <- suffix_min[removed + 1L]
   }
-  # Normalize before multiplying to keep the objective in distance units.
+  # Normalize before multiplying so the objective stays on the matching scale.
   # An entirely zero-mass group chooses the first (largest training) candidate.
   score <- rep(0, length(removed))
   if (any(mass > 0)) {
-    score <- colSums(abs(realized - desired) * (mass / sum(mass)))
+    score <- colSums(abs(metric(realized) - metric(desired)) * (mass / sum(mass)))
   }
   best <- which.min(score)
   selected <- realized[, best]
@@ -34,14 +34,15 @@ lmo_search_thresholds <- function(distance, lag, desired, mass, min_train) {
        threshold = if (best == 1L) 0 else sorted[removed[best]],
        minimum = minimum, maximum = maximum, attainable = attainable,
        feasibility = feasibility, unbuffered = minimum, candidates = length(removed),
-       objective_m = if (any(mass > 0)) score[best] else NA_real_)
+       objective_m = if (any(mass > 0)) sum(abs(selected - desired) * (mass / sum(mass))) else NA_real_,
+       objective_transformed = if (any(mass > 0)) score[best] else NA_real_)
 }
 
 # Remove the held-out group and apply guarded exclusions jointly to its
 # remaining reference observations; compute realized distances only from
 # retained training points.
 scan_lmo_split <- function(context, registry, test, label, min_train, coincident,
-                           radius = NULL, desired = NULL, mass = NULL, comparison = NULL) {
+                           radius = NULL, desired = NULL, mass = NULL, comparison = NULL, metric = identity) {
   reference <- seq_along(registry$obs_id)[-test]
   if (length(reference) < min_train) {
     stop("Unbuffered validation group ", label, " violates min_train.")
@@ -84,7 +85,7 @@ scan_lmo_split <- function(context, registry, test, label, min_train, coincident
     }
     tasks$realized_m <- nearest(lag > radius | !inclusive)
   } else {
-    fit <- lmo_search_thresholds(distance, lag, desired, mass, min_train)
+    fit <- lmo_search_thresholds(distance, lag, desired, mass, min_train, metric)
     removed <- fit$removed
     radius <- fit$threshold
     inclusive <- inclusive || length(removed) > 0L
@@ -97,6 +98,7 @@ scan_lmo_split <- function(context, registry, test, label, min_train, coincident
     tasks$feasibility <- fit$feasibility
     split$candidate_count <- fit$candidates
     split$objective_m <- fit$objective_m
+    split$objective_transformed <- fit$objective_transformed
   }
   if (!is.null(comparison)) {
     keep <- lag > comparison | (comparison == 0 && coincident == "observation")
@@ -113,14 +115,14 @@ scan_lmo_split <- function(context, registry, test, label, min_train, coincident
 # Share the metric coordinate representation across groups and retain both
 # task-level distances and split-level guard information.
 scan_buffered_lmo <- function(registry, groups, min_train, coincident, radii = NULL,
-                              assigned = NULL, mass = NULL, comparison = NULL) {
+                              assigned = NULL, mass = NULL, comparison = NULL, metric = identity) {
   spec <- spatial_distance_spec(registry$crs, registry$crs)
   context <- distance_context(registry, registry, spec)
   folds <- task_info <- split_info <- vector("list", length(groups))
   for (i in seq_along(groups)) {
     test <- groups[[i]]
     fit <- scan_lmo_split(context, registry, test, names(groups)[i], min_train, coincident,
-                          radii[i], assigned$distance_m[test], mass[test], comparison)
+                          radii[i], assigned$distance_m[test], mass[test], comparison, metric)
     folds[[i]] <- fit$fold
     task_info[[i]] <- fit$tasks
     split_info[[i]] <- fit$split
@@ -166,6 +168,14 @@ finish_buffered_lmo <- function(registry, predictors, grouping, planned, setting
                            mass = tasks$base_mass, target = target$rows)
     stats$comparison <- data.frame(design = names(distances), n_fits = fits,
                                    wasserstein_m = w1, feasible = unname(feasible))
+    metric <- buffer_distance_metric(settings$distance_transform, settings$distance_scale_m)
+    transformed <- w1
+    if (settings$distance_transform != "identity") {
+      transformed[feasible] <- vapply(distances[feasible], buffer_wasserstein, numeric(1),
+        mass = tasks$base_mass, target = target$rows, metric = metric)
+    }
+    stats$comparison$wasserstein_transformed <- transformed
+    stats$comparison$transformed_unit <- if (settings$distance_transform == "identity") "m" else "1"
     stats$improved_over_unbuffered <- w1[2] < w1[1]
     stats$target <- target$rows
     stats$target_provenance <- target$provenance

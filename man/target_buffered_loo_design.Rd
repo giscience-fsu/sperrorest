@@ -20,7 +20,9 @@ target_buffered_loo_design(
   comparison_buffer_m = NULL,
   predictors = character(),
   repetition = 1L,
-  include_unbuffered = TRUE
+  include_unbuffered = TRUE,
+  distance_transform = c("identity", "log1p"),
+  distance_scale_m = 1000
 )
 }
 \arguments{
@@ -79,6 +81,13 @@ columns should be kept separate. The default exposes no attributes.}
 \item{include_unbuffered}{Append one complete ordinary zero-buffer LOO
 repetition (default TRUE). Only the test observation is excluded in
 that repetition, even if other observations share its coordinates.}
+
+\item{distance_transform}{Objective scale. The default \code{"identity"}
+compares absolute differences in metres. \code{"log1p"} compares
+\code{log1p(d / distance_scale_m)} for a physical distance \code{d} in metres.}
+
+\item{distance_scale_m}{Positive finite scalar in metres setting the
+transition between nearly linear and logarithmic matching.}
 }
 \value{
 A compact validation design as in \code{\link[=buffered_loo_design]{buffered_loo_design()}}, with
@@ -101,6 +110,17 @@ observations. Target-informed selection can also exclude that zero
 group by an inclusive threshold. The output shows whether each threshold
 is inclusive. It reports exact, out-of-range and between-step assignments
 and the weighted Wasserstein mismatch in metres before and after generation.
+
+A log objective emphasizes shorter distances relative to longer ones,
+which can be useful when distances span orders of magnitude. It changes
+the scoring of feasible candidates. Candidate geometry, assigned target
+distances and guard radii remain in metres. The comparison table retains
+\code{wasserstein_m} and also reports \code{wasserstein_transformed} on the selected
+scale with \code{transformed_unit} equal to \code{"1"} for dimensionless log
+mismatch and \code{"m"} for identity. These are distributional comparisons.
+They differ from the objective used to choose each split. The new
+settings enter generation provenance, so generation fingerprints can
+differ from version 4.0.0 even for identical splits.
 This quantile-to-attainable-distance assignment is a sperrorest design.
 CAST's \link[=nndm_design]{NNDM} uses the algorithm of Milà et al. (2022).
 Alignment is approximate and can be worse than ordinary LOO. Weights here
@@ -130,8 +150,17 @@ if (requireNamespace("sf", quietly = TRUE) && requireNamespace("units", quietly 
   d <- data.frame(x = c(0, 5, 15, 30), y = 0)
   p <- deployment_task(d, data.frame(x = c(28, 45), y = 0),
     coords = c("x", "y"), crs = 3857, mass = c(1, 2))
-  a <- target_buffered_loo_design(d, p, coords = c("x", "y"), crs = 3857)
+  a <- target_buffered_loo_design(d, p, coords = c("x", "y"), crs = 3857,
+    distance_transform = "log1p", distance_scale_m = 1000)
   a$diagnostics$buffered_loo$comparison
+
+  # Matching chooses splits. Log-spaced calibration breaks define bins
+  # for assessment weights after the splits have been chosen.
+  p <- attach_task_descriptors(p, "distance",
+    characterize_tasks(p, descriptor_neighbours))
+  shift <- diagnose_shift(a, p, descriptors = c(buffered_loo_nn = "distance"))
+  weights <- weight_calibration(shift,
+    breaks = list(nn_1_m = exp(seq(log(5), log(12), length.out = 3))))
 }
 }
 \references{

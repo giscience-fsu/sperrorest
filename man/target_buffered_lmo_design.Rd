@@ -24,7 +24,9 @@ target_buffered_lmo_design(
   comparison_buffer_m = NULL,
   comparison_loo = FALSE,
   predictors = character(),
-  repetition = 1L
+  repetition = 1L,
+  distance_transform = c("identity", "log1p"),
+  distance_scale_m = 1000
 )
 }
 \arguments{
@@ -102,10 +104,22 @@ columns should be kept separate. The default exposes no attributes.}
 
 \item{repetition}{Positive integer count of complete target-buffered LMO
 repetitions. Each observation is held out once per repetition.}
+
+\item{distance_transform}{Objective scale. The default \code{"identity"}
+compares absolute differences in metres. \code{"log1p"} compares
+\code{log1p(d / distance_scale_m)} for a physical distance \code{d} in metres.}
+
+\item{distance_scale_m}{Positive finite scalar in metres setting the
+transition between nearly linear and logarithmic matching.}
 }
 \value{
 A compact validation design as in \code{\link[=buffered_lmo_design]{buffered_lmo_design()}}, with
 desired distances, split feasibility and Wasserstein comparisons.
+The group objective uses base-mass-weighted absolute discrepancies on
+the selected scale. The split diagnostics record that objective in
+\code{objective_transformed} and the physical discrepancy for the chosen
+split in \code{objective_m}. The latter remains in metres. See
+\code{\link[=target_buffered_loo_design]{target_buffered_loo_design()}} for the transformed Wasserstein columns.
 }
 \description{
 Build a compact target-informed buffered leave-many-out design

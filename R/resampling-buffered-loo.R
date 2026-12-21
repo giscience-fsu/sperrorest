@@ -95,6 +95,11 @@ buffered_loo_design <- function(data, coords = NULL, id = NULL, crs = NULL,
 #'   reordering using supplied stable observation IDs.
 #' @param comparison_buffer_m Optional fixed radius in metres for comparison.
 #'   The comparison is marked unavailable if any split violates min_train.
+#' @param distance_transform Objective scale. The default `"identity"`
+#'   compares absolute differences in metres. `"log1p"` compares
+#'   `log1p(d / distance_scale_m)` for a physical distance `d` in metres.
+#' @param distance_scale_m Positive finite scalar in metres setting the
+#'   transition between nearly linear and logarithmic matching.
 #' @details Shuffle validation observations reproducibly and assign each a
 #'   weighted deployment quantile at the midpoint of its base-mass interval.
 #'   A zero-mass observation uses the interval boundary and still has a fold.
@@ -108,6 +113,17 @@ buffered_loo_design <- function(data, coords = NULL, id = NULL, crs = NULL,
 #'   group by an inclusive threshold. The output shows whether each threshold
 #'   is inclusive. It reports exact, out-of-range and between-step assignments
 #'   and the weighted Wasserstein mismatch in metres before and after generation.
+#'
+#'   A log objective emphasizes shorter distances relative to longer ones,
+#'   which can be useful when distances span orders of magnitude. It changes
+#'   the scoring of feasible candidates. Candidate geometry, assigned target
+#'   distances and guard radii remain in metres. The comparison table retains
+#'   `wasserstein_m` and also reports `wasserstein_transformed` on the selected
+#'   scale with `transformed_unit` equal to `"1"` for dimensionless log
+#'   mismatch and `"m"` for identity. These are distributional comparisons.
+#'   They differ from the objective used to choose each split. The new
+#'   settings enter generation provenance, so generation fingerprints can
+#'   differ from version 4.0.0 even for identical splits.
 #'   This quantile-to-attainable-distance assignment is a sperrorest design.
 #'   CAST's [NNDM][nndm_design()] uses the algorithm of Milà et al. (2022).
 #'   Alignment is approximate and can be worse than ordinary LOO. Weights here
@@ -138,8 +154,17 @@ buffered_loo_design <- function(data, coords = NULL, id = NULL, crs = NULL,
 #'   d <- data.frame(x = c(0, 5, 15, 30), y = 0)
 #'   p <- deployment_task(d, data.frame(x = c(28, 45), y = 0),
 #'     coords = c("x", "y"), crs = 3857, mass = c(1, 2))
-#'   a <- target_buffered_loo_design(d, p, coords = c("x", "y"), crs = 3857)
+#'   a <- target_buffered_loo_design(d, p, coords = c("x", "y"), crs = 3857,
+#'     distance_transform = "log1p", distance_scale_m = 1000)
 #'   a$diagnostics$buffered_loo$comparison
+#'
+#'   # Matching chooses splits. Log-spaced calibration breaks define bins
+#'   # for assessment weights after the splits have been chosen.
+#'   p <- attach_task_descriptors(p, "distance",
+#'     characterize_tasks(p, descriptor_neighbours))
+#'   shift <- diagnose_shift(a, p, descriptors = c(buffered_loo_nn = "distance"))
+#'   weights <- weight_calibration(shift,
+#'     breaks = list(nn_1_m = exp(seq(log(5), log(12), length.out = 3))))
 #' }
 #' @references
 #' Brenning, A. and Suesse, T. (2026). Aligning Validation with Deployment in
@@ -159,7 +184,12 @@ target_buffered_loo_design <- function(data, target, coords = NULL, id = NULL,
                                        target_descriptor = NULL, target_provenance = NULL,
                                        allow_reorder = FALSE, comparison_buffer_m = NULL,
                                        predictors = character(), repetition = 1L,
-                                       include_unbuffered = TRUE) {
+                                       include_unbuffered = TRUE,
+                                       distance_transform = c("identity", "log1p"),
+                                       distance_scale_m = 1000) {
+  distance_transform <- match.arg(distance_transform)
+  distance_scale_m <- buffer_distance_scale(distance_scale_m)
+  metric <- buffer_distance_metric(distance_transform, distance_scale_m)
   registry <- observation_registry(data, coords, id, crs)
   require_spatial_geometry(registry, "Buffered leave-one-out")
   check_task_predictors(predictors, registry, registry)
@@ -192,6 +222,8 @@ target_buffered_loo_design <- function(data, target, coords = NULL, id = NULL,
   settings <- list(method = "quantile_closest", min_train = min_train, coincident = coincident,
                    seed = as.integer(seed), comparison_buffer_m = comparison,
                    assignment = "Mersenne-Twister shuffle, weighted midpoint quantile")
+  settings$distance_transform <- distance_transform
+  settings$distance_scale_m <- distance_scale_m
   if (repetition == 1L) {
     assignments <- list(buffered_loo_desired(distribution$rows, base_mass, seed))
   } else {
@@ -204,7 +236,7 @@ target_buffered_loo_design <- function(data, target, coords = NULL, id = NULL,
     # Use the same assignment and attainable-distance search in every
     # target-buffered repetition, regardless of the added ordinary folds.
     scan <- scan_buffered_loo(registry, min_train, coincident, desired = assigned$distance_m,
-                              comparison = comparison)
+                              comparison = comparison, metric = metric)
     scan$tasks$target_quantile <- assigned$quantile
     scan
   })

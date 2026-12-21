@@ -26,6 +26,18 @@ task_descriptor_dependencies <- function(definition) {
        reference = if ("reference_predictors" %in% rule) columns)
 }
 
+# Keep only the predictor inputs used by recognized built-in descriptors.
+# This projection also permits comparison of verified older definitions
+# without changing their stored identifiers or result provenance.
+descriptor_definition_inputs <- function(definition) {
+  implementation <- definition$implementation
+  if (identical(implementation$kind, "builtin") && identical(implementation$version, 1L)) {
+    inputs <- task_descriptor_dependencies(definition)
+    definition$predictors <- unique(c(inputs$prediction, inputs$reference, character()))
+  }
+  definition
+}
+
 # Validate a custom function's declared input dependencies before using them
 # to decide whether stored descriptors remain compatible.
 descriptor_dependency_declaration <- function(fun, implementation) {

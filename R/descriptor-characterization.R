@@ -68,6 +68,12 @@
 #' \doi{10.48550/arXiv.2603.29981}
 #' @seealso [validation_design()], [deployment_task()],
 #'   [attach_task_descriptors()], [descriptor_neighbours()], [descriptor_training_size()], [descriptor_predictors()]
+#' @details Built-in definitions include only predictor columns they use.
+#'   Training size and geographic descriptors can therefore be compared across
+#'   task populations with different declared model predictors. Settings, units,
+#'   missing-value conventions and applicable preprocessing must still agree.
+#'   Stored results retain their original definitions and identifiers. Custom
+#'   descriptors still compare their full declared predictor inputs.
 #' @export
 characterize_tasks <- function(object, descriptor_fun, descriptor_args = list(),
                                predictors = object$predictors, version = NULL,
@@ -120,6 +126,7 @@ characterize_tasks <- function(object, descriptor_fun, descriptor_args = list(),
                                 geographic = "spherical great-circle",
                                 spherical_radius_m = earth_radius_metres)
   }
+  definition <- descriptor_definition_inputs(definition)
   descriptor_id <- design_fingerprint("descriptor", descriptor_payload(definition))
   support_id <- design_fingerprint("descriptor-support", descriptor_payload(source$support))
 

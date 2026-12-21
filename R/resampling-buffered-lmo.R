@@ -115,6 +115,11 @@ buffered_lmo_design <- function(data, coords = NULL, id = NULL, crs = NULL,
 #'   training contexts. Each split remains a separate fit.
 #' @return A compact validation design as in [buffered_lmo_design()], with
 #'   desired distances, split feasibility and Wasserstein comparisons.
+#'   The group objective uses base-mass-weighted absolute discrepancies on
+#'   the selected scale. The split diagnostics record that objective in
+#'   `objective_transformed` and the physical discrepancy for the chosen
+#'   split in `objective_m`. The latter remains in metres. See
+#'   [target_buffered_loo_design()] for the transformed Wasserstein columns.
 #' @examples
 #' if (requireNamespace("sf", quietly = TRUE) && requireNamespace("units", quietly = TRUE)) {
 #'   d <- data.frame(x = seq(0, 70, by = 10), y = 0)
@@ -145,7 +150,12 @@ target_buffered_lmo_design <- function(data, target, coords = NULL, id = NULL, c
                                        target_descriptor = NULL, target_provenance = NULL,
                                        allow_reorder = FALSE, comparison_buffer_m = NULL,
                                        comparison_loo = FALSE, predictors = character(),
-                                       repetition = 1L) {
+                                       repetition = 1L,
+                                       distance_transform = c("identity", "log1p"),
+                                       distance_scale_m = 1000) {
+  distance_transform <- match.arg(distance_transform)
+  distance_scale_m <- buffer_distance_scale(distance_scale_m)
+  metric <- buffer_distance_metric(distance_transform, distance_scale_m)
   registry <- observation_registry(data, coords, id, crs)
   require_spatial_geometry(registry, "Buffered leave-many-out")
   check_task_predictors(predictors, registry, registry)
@@ -174,6 +184,8 @@ target_buffered_lmo_design <- function(data, target, coords = NULL, id = NULL, c
     coincident = coincident, seed = as.integer(seed), comparison_buffer_m = comparison_buffer_m,
     comparison_loo = comparison_loo,
     assignment = "Mersenne-Twister shuffle, weighted midpoint quantile")
+  settings$distance_transform <- distance_transform
+  settings$distance_scale_m <- distance_scale_m
   if (repetition == 1L) {
     assignments <- list(buffered_loo_desired(distribution$rows, base_mass, seed))
   } else {
@@ -184,10 +196,10 @@ target_buffered_lmo_design <- function(data, target, coords = NULL, id = NULL, c
   }
   planned <- combine_buffer_scans(Map(function(group, assigned) {
     scan <- scan_buffered_lmo(registry, group, min_train, coincident,
-      assigned = assigned, mass = base_mass, comparison = comparison_buffer_m)
+      assigned = assigned, mass = base_mass, comparison = comparison_buffer_m, metric = metric)
     if (comparison_loo) {
       loo <- scan_buffered_loo(registry, min_train, coincident, desired = assigned$distance_m,
-                               keep_partitions = FALSE)
+                               keep_partitions = FALSE, metric = metric)
       scan$tasks$comparison_loo_m <- loo$tasks$realized_m[unlist(group, use.names = FALSE)]
     }
     scan

@@ -1,5 +1,8 @@
 # Development resources
 
+Deferred for a subsequent iteration: LP-based calibration feasibility
+diagnostics. The current weighting estimators and constraints are retained.
+
 Start with [CONTRIBUTING.md](CONTRIBUTING.md) for development and
 verification practices and [ARCHITECTURE.md](ARCHITECTURE.md) for the
 package's design and invariants.

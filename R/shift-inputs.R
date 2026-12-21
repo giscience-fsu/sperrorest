@@ -22,14 +22,60 @@ shift_keyed_vector <- function(value, keys, label) {
   unname(value[match(keys, supplied)])
 }
 
+# Report the first mismatching field, with compact values for simple metadata.
+shift_descriptor_conflict <- function(name, field, validation, deployment) {
+  values <- function(x) {
+    if (is.null(x)) {
+      return("<absent>")
+    }
+    if (is.atomic(x) && length(x) <= 5L) {
+      return(substr(paste(deparse(x), collapse = " "), 1L, 120L))
+    }
+    "<structured>"
+  }
+  stop("Incompatible descriptor definitions for ", name, ": ", field,
+       " differs (validation ", values(validation), "; deployment ", values(deployment), ").")
+}
+
 # Check shared descriptor definitions and reconcile categorical column
 # metadata before comparing their values.
 shift_columns <- function(a, b) {
-  if (!identical(a$columns, b$columns) || !identical(a$definition, b$definition)) {
-    stop("Incompatible descriptor definitions, settings, units or missingness metadata.")
+  name <- if (is.null(a$attachment)) paste(a$columns$column, collapse = ", ") else a$attachment
+  for (field in union(names(a$columns), names(b$columns))) {
+    if (!identical(a$columns[[field]], b$columns[[field]])) {
+      shift_descriptor_conflict(name, paste0("columns.", field), a$columns[[field]], b$columns[[field]])
+    }
+  }
+  x <- a$definition_metadata
+  y <- b$definition_metadata
+  same <- if (is.null(a$attachment) || is.null(b$attachment)) {
+    identical(a$definition, b$definition)
+  } else {
+    identical(descriptor_payload(x), descriptor_payload(y))
+  }
+  if (!same) {
+    fields <- if (is.list(x) && is.list(y)) union(names(x), names(y))
+    for (field in fields) {
+      if (!identical(x[[field]], y[[field]])) {
+        if (field == "settings") {
+          for (argument in union(names(x$settings), names(y$settings))) {
+            if (!identical(x$settings[[argument]], y$settings[[argument]])) {
+              shift_descriptor_conflict(name, paste0("settings.", argument),
+                                        x$settings[[argument]], y$settings[[argument]])
+            }
+          }
+        }
+        shift_descriptor_conflict(name, field, x[[field]], y[[field]])
+      }
+    }
+    shift_descriptor_conflict(name, "definition", a$definition, b$definition)
+  }
+  if (!identical(a$columns, b$columns)) {
+    shift_descriptor_conflict(name, "column order or attributes", a$columns, b$columns)
   }
   if (!identical(a$preprocessing_rule, b$preprocessing_rule)) {
-    stop("Descriptor preprocessing rules, feature schemas or fixed parameters differ.")
+    shift_descriptor_conflict(name, "preprocessing rules, feature schemas or fixed parameters",
+                              a$preprocessing_rule, b$preprocessing_rule)
   }
   columns <- a$columns
   columns$type <- character(nrow(columns))
@@ -114,8 +160,10 @@ shift_read_attachment <- function(object, name) {
                     any(c("reference_size", "reference_membership") %in% dependencies$needs)) {
     result$columns$column
   }
-  list(difficulty = difficulty, values = result$values, columns = result$columns,
-       definition = provenance$verified$descriptor_id, preprocessing = preprocessing,
+  list(attachment = name, difficulty = difficulty, values = result$values, columns = result$columns,
+       definition = provenance$verified$descriptor_id,
+       definition_metadata = descriptor_definition_inputs(provenance$recorded$definition),
+       preprocessing = preprocessing,
        preprocessing_rule = shift_preprocessing_rule(preprocessing),
        provenance = c(provenance$verified,
          list(dependencies = dependencies)))
@@ -139,7 +187,8 @@ shift_read_external <- function(object) {
   rownames(tasks) <- rownames(checked$values) <- NULL
   definition <- design_fingerprint("shift-external-definition", descriptor_payload(object$definition))
   list(tasks = tasks, mass = object$mass, values = checked$values, columns = checked$columns,
-       definition = definition, preprocessing = NULL, preprocessing_rule = NULL,
+       definition = definition, definition_metadata = object$definition,
+       preprocessing = NULL, preprocessing_rule = NULL,
        provenance = list(declared_definition = object$definition,
          task_set_id = design_fingerprint("shift-external-tasks", descriptor_payload(tasks)),
          result_id = design_fingerprint("shift-external-values",

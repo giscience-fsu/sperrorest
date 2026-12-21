@@ -167,11 +167,34 @@ buffered_loo_desired <- function(target, mass, seed) {
   list(distance_m = desired, quantile = quantile)
 }
 
-# Integrate the absolute gap between the weighted validation and deployment
-# CDFs, returning a distance in metres.
-buffer_wasserstein <- function(distance, mass, target) {
-  a <- buffer_distance_cdf(distance, mass)
-  b <- buffer_distance_cdf(target$distance_m, target$mass)
+# Validate the scale even when linear distance matching is requested.
+buffer_distance_scale <- function(scale) {
+  if (!is.numeric(scale) || is.object(scale) || !is.null(dim(scale)) ||
+      length(scale) != 1L || !is.finite(scale) || scale <= 0) {
+    stop("distance_scale_m must be a finite positive scalar.")
+  }
+  as.double(scale)
+}
+
+# Map physical distances onto the scale used to score candidate memberships.
+# For finite distances whose ratio overflows, the log correction is negligible.
+buffer_distance_metric <- function(transform, scale) {
+  if (transform == "identity") {
+    return(identity)
+  }
+  function(distance) {
+    ratio <- distance / scale
+    transformed <- log1p(ratio)
+    overflow <- is.infinite(ratio) & is.finite(distance)
+    transformed[overflow] <- log(distance[overflow]) - log(scale)
+    transformed
+  }
+}
+
+# Integrate the absolute gap between weighted CDFs on the selected scale.
+buffer_wasserstein <- function(distance, mass, target, metric = identity) {
+  a <- buffer_distance_cdf(metric(distance), mass)
+  b <- buffer_distance_cdf(metric(target$distance_m), target$mass)
   comparison <- buffer_cdf_comparison(a, b)
   sum(diff(comparison$cuts) * comparison$gap[-length(comparison$cuts)])
 }

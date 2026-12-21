@@ -78,6 +78,13 @@ context. Prediction_coordinates refers to the verified held-out geometry.
 Predictor
 dependencies cover all declared predictors supplied to the callback.
 An undeclared custom dependency leaves compatibility unresolved.
+
+Built-in definitions include only predictor columns they use.
+Training size and geographic descriptors can therefore be compared across
+task populations with different declared model predictors. Settings, units,
+missing-value conventions and applicable preprocessing must still agree.
+Stored results retain their original definitions and identifiers. Custom
+descriptors still compare their full declared predictor inputs.
 }
 \examples{
 d <- data.frame(x = 1:6, y = 0, habitat = factor(rep(c("dry", "wet"), 3)))

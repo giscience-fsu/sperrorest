@@ -13,13 +13,13 @@ fixed_buffer_exclusions <- function(distance, index, radius, coincident) {
 
 # In distance order, each eligible nearest distance is the start of a tied
 # group. Retaining that group's first occurrence leaves n - start + 1 rows.
-attainable_buffer <- function(distance, eligible, desired, min_train) {
+attainable_buffer <- function(distance, eligible, desired, min_train, metric = identity) {
   ordered <- eligible[order(distance[eligible], method = "radix")]
   lags <- distance[ordered]
   last <- length(lags) - min_train + 1L
   steps <- which(!duplicated(lags[seq_len(last)]))
   attainable <- lags[steps]
-  chosen <- which.min(abs(attainable - desired))
+  chosen <- which.min(abs(metric(attainable) - metric(desired)))
   start <- steps[chosen]
   realized <- attainable[chosen]
   removed <- ordered[seq_len(start - 1L)]
@@ -42,7 +42,8 @@ attainable_buffer <- function(distance, eligible, desired, min_train) {
 # representation; store the compact complement and realized neighbour
 # distance.
 scan_buffered_loo <- function(registry, min_train, coincident, radii = NULL,
-                              desired = NULL, comparison = NULL, keep_partitions = TRUE) {
+                              desired = NULL, comparison = NULL, keep_partitions = TRUE,
+                              metric = identity) {
   spec <- spatial_distance_spec(registry$crs, registry$crs)
   distance_view <- distance_context(registry, registry, spec)
   rows <- seq_along(registry$obs_id)
@@ -73,7 +74,7 @@ scan_buffered_loo <- function(registry, min_train, coincident, radii = NULL,
       if (length(eligible) < min_train) {
         stop("No feasible buffer meets min_train at observation ", registry$obs_id[i], ".")
       }
-      selected <- attainable_buffer(distance, eligible, desired[i], min_train)
+      selected <- attainable_buffer(distance, eligible, desired[i], min_train, metric)
       excluded <- sort(c(baseline, selected$removed))
       info$nominal_buffer_m[i] <- selected$threshold
       info$threshold_inclusive[i] <- coincident == "location" || length(selected$removed) > 0L
@@ -193,6 +194,26 @@ finish_buffered_loo <- function(registry, predictors, planned, settings, mass, t
     }
     stats$target <- reference
     stats$target_provenance <- target$provenance
+    # Reuse the same empirical populations and masses as the metre-scale table.
+    metric <- buffer_distance_metric(settings$distance_transform, settings$distance_scale_m)
+    distances <- list(tasks$ordinary_m, tasks$realized_m)
+    masses <- rep(list(tasks$base_mass), 2L)
+    if (!is.null(settings$unbuffered_repetition)) {
+      distances <- list(tasks$realized_m[ordinary], tasks$realized_m[!ordinary], tasks$realized_m)
+      masses <- list(tasks$base_mass[ordinary], tasks$base_mass[!ordinary], tasks$base_mass)
+    }
+    if (!is.null(settings$comparison_buffer_m)) {
+      distances <- c(distances, list(tasks$comparison_m))
+      masses <- c(masses, list(tasks$base_mass))
+    }
+    comparisons$wasserstein_transformed <- comparisons$wasserstein_m
+    if (settings$distance_transform != "identity") {
+      for (i in which(comparisons$feasible)) {
+        comparisons$wasserstein_transformed[i] <-
+          buffer_wasserstein(distances[[i]], masses[[i]], reference, metric)
+      }
+    }
+    comparisons$transformed_unit <- if (settings$distance_transform == "identity") "m" else "1"
     stats$comparison <- comparisons
     stats$improved_over_ordinary <- after < before
   }

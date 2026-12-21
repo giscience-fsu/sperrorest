@@ -114,6 +114,10 @@ assessment of prediction rules in remote sensing: The R package sperrorest.
 2012 IEEE International Geoscience and Remote Sensing Symposium, 5372–5375.
 \doi{10.1109/IGARSS.2012.6352393}
 
+Schratz, P., Muenchow, J., Iturritxa, E., Richter, J., and Brenning, A. (2019).
+Hyperparameter tuning and performance assessment of statistical and machine-learning algorithms using spatial data.
+Ecological Modelling, 406, 109–120. \doi{10.1016/j.ecolmodel.2019.06.002}
+
 Brenning, A. and Suesse, T. (2026). Aligning Validation with Deployment in
 Spatial Prediction: Target-Weighted Cross-Validation. arXiv preprint.
 \doi{10.48550/arXiv.2603.29981}
