@@ -62,7 +62,7 @@ report_validation_design <- function(design, declaration) {
     planned_training_size = report_range(design$splits$n_train), guard_radius_m = guards,
     settings = c(report_numeric_settings(settings),
       report_fields(settings, c("target_buffered_repetitions", "include_unbuffered", "unbuffered_repetition", "distance_scale_m")),
-      report_fields(settings, c("method", "assignment",
+      report_fields(settings, c("method", "assignment", "matching", "optimizer_version",
       "target_assignment", "distance_transform", "coincident", "effective", "status"))),
     state = if (identical(label, "Sampler-generated partitions")) "unknown" else "recorded")
 }

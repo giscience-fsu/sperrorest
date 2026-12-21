@@ -90,36 +90,32 @@ buffered_lmo_design <- function(data, coords = NULL, id = NULL, crs = NULL,
 #'   inspect actual training sizes and distance mismatch.
 #' @param repetition Positive integer count of complete target-buffered LMO
 #'   repetitions. Each observation is held out once per repetition.
-#' @param comparison_loo Also compare with target-informed buffered LOO using
-#'   the same desired-distance assignment, masses, coincidence rule and minimum
-#'   training size. This adds a separate distance scan.
-#' @details Assign desired distances by the weighted empirical quantile method
-#'   of [target_buffered_loo_design()]. For each group, search every distinct
-#'   feasible shared training set obtainable by increasing a common radius.
-#'   Minimize the base-mass-weighted absolute error to the assigned distances.
-#'   Equal scores favour the largest retained sample. A group with zero total
-#'   validation mass stays at its unbuffered baseline. An inclusive zero
-#'   threshold can remove other coincident observations. Exact split-wise
-#'   optimization can still leave substantial distributional mismatch.
-#'   This common-radius search is a sperrorest design. CAST's
-#'   [kNNDM][knndm_design()] uses the algorithm of Linnenbrink et al. (2024).
+#' @param comparison_loo Compare with target-buffered LOO under the same
+#'   strategy, scale, masses, coincidence rule and minimum training size.
+#'   The comparison omits the appended ordinary LOO repetition. For
+#'   `"quantile_closest"`, the two designs share their assigned distances.
+#' @details Each group shares one training set. By default, evaluate changes
+#'   to each feasible common radius by their effect on the pooled, mass-weighted
+#'   Wasserstein distance across all groups and repetitions. The search starts
+#'   unbuffered and can increase or decrease previously selected radii.
+#'   It cannot worsen mismatch on the selected scale beyond numerical precision,
+#'   but is generally heuristic. Singleton groups use the same assignment as
+#'   [target_buffered_loo_design()] when the populations are equivalent.
+#'   See that help page for limits, scale, tie handling and the lower bound.
+#'
+#'   Use `matching = "quantile_closest"` to reproduce the legacy design that
+#'   minimizes weighted absolute error to individually assigned distances within
+#'   each group. That strategy requires equal base masses for repetitions.
+#'   In the default strategy, `desired_m`, `target_quantile`, `feasibility`,
+#'   and the legacy per-group `objective_m` and `objective_transformed` are
+#'   unavailable. The pooled objective appears in `diagnostics$buffered_lmo$optimization`.
 #'
 #'   Group and assignment seeds are separate. Randomization restores the
-#'   caller's RNG kinds and saved .Random.seed. R's internal Box-Muller cache
-#'   is outside that representable state.
-#'   For multiple repetitions, equal base masses are required and target
-#'   quantiles are stratified across repetitions as in
-#'   [target_buffered_loo_design()]. Each group still uses a single guard
-#'   radius, which can differ from both the target and realized distances.
-#'   Supplied groups and discrete attainable memberships can yield repeated
-#'   training contexts. Each split remains a separate fit.
+#'   caller's saved RNG state. Group generation remains unchanged and is
+#'   distinct from CAST's [kNNDM][knndm_design()] (Linnenbrink et al., 2024).
+#'   Training contexts can repeat. Each split remains a separate fit.
 #' @return A compact validation design as in [buffered_lmo_design()], with
-#'   desired distances, split feasibility and Wasserstein comparisons.
-#'   The group objective uses base-mass-weighted absolute discrepancies on
-#'   the selected scale. The split diagnostics record that objective in
-#'   `objective_transformed` and the physical discrepancy for the chosen
-#'   split in `objective_m`. The latter remains in metres. See
-#'   [target_buffered_loo_design()] for the transformed Wasserstein columns.
+#'   shared guard radii, attainable distances and optimization diagnostics.
 #' @examples
 #' if (requireNamespace("sf", quietly = TRUE) && requireNamespace("units", quietly = TRUE)) {
 #'   d <- data.frame(x = seq(0, 70, by = 10), y = 0)
@@ -152,7 +148,9 @@ target_buffered_lmo_design <- function(data, target, coords = NULL, id = NULL, c
                                        comparison_loo = FALSE, predictors = character(),
                                        repetition = 1L,
                                        distance_transform = c("identity", "log1p"),
-                                       distance_scale_m = 1000) {
+                                       distance_scale_m = 1000,
+                                       matching = c("distribution", "quantile_closest")) {
+  matching <- match.arg(matching)
   distance_transform <- match.arg(distance_transform)
   distance_scale_m <- buffer_distance_scale(distance_scale_m)
   metric <- buffer_distance_metric(distance_transform, distance_scale_m)
@@ -186,6 +184,27 @@ target_buffered_lmo_design <- function(data, target, coords = NULL, id = NULL, c
     assignment = "Mersenne-Twister shuffle, weighted midpoint quantile")
   settings$distance_transform <- distance_transform
   settings$distance_scale_m <- distance_scale_m
+  if (matching == "distribution") {
+    with_design_seed(seed, NULL)
+    if (!is.finite(sum(base_mass) * as.double(repetition))) {
+      stop("Repeated validation base masses must have a finite total.")
+    }
+    settings <- buffer_distribution_settings(settings, repetition)
+    plan <- plan_distribution_buffers(registry, grouping$groups, min_train, coincident,
+      base_mass, distribution$rows, metric, comparison_buffer_m)
+    if (comparison_loo) {
+      loo <- plan_distribution_loo(registry, min_train, coincident, base_mass,
+        repetition, distribution$rows, metric, comparison = NULL, include_unbuffered = FALSE)
+      n <- length(base_mass)
+      for (i in seq_along(plan$scans)) {
+        rows <- (i - 1L) * n + unlist(grouping$groups[[i]], use.names = FALSE)
+        plan$scans[[i]]$tasks$comparison_loo_m <- loo$tasks$realized_m[rows]
+      }
+    }
+    planned <- combine_buffer_scans(plan$scans)
+    planned$optimization <- plan$optimization
+    return(finish_buffered_lmo(registry, predictors, grouping, planned, settings, base_mass, distribution))
+  }
   if (repetition == 1L) {
     assignments <- list(buffered_loo_desired(distribution$rows, base_mass, seed))
   } else {

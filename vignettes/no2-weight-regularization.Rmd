@@ -87,6 +87,7 @@ target <- deployment_task(
 ```{r design}
 design <- target_buffered_lmo_design(
   stations, target, id = "site", group_size = 5, group_seed = 417,
+  matching = "quantile_closest",
   min_train = 150L, seed = 417, predictors = descriptor_names
 )
 ```

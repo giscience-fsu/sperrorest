@@ -13,7 +13,7 @@ test_that("single-repetition buffered designs keep their accepted identities and
   args <- list(data = repeated_buffer_fixture(), coords = c("x", "y"), crs = 3857,
                id = "site", min_train = 4L)
   ext <- list(target = repeated_buffer_target(), target_provenance = "reference assessment design",
-              seed = 417L, base_mass = c(2, 1, 1, 3, 0, 2, 1, 1, 1), comparison_buffer_m = 1)
+              matching = "quantile_closest", seed = 417L, base_mass = c(2, 1, 1, 3, 0, 2, 1, 1, 1), comparison_buffer_m = 1)
   invoke <- function(repetition) {
     args <- c(args, repetition)
     list(do.call(buffered_loo_design, c(args, list(buffer_m = 1))),
@@ -39,7 +39,7 @@ test_that("target-buffered repetitions stratify desired distances and enforce ge
   t <- repeated_buffer_target()
   common <- list(data = d, coords = c("x", "y"), id = "site", crs = 3857, target = t,
                  target_provenance = "explicit metre distribution", repetition = 4L,
-                 seed = 417L, min_train = 4L, coincident = "location")
+                 matching = "quantile_closest", seed = 417L, min_train = 4L, coincident = "location")
   distance <- as.matrix(stats::dist(d[c("x", "y")]))
   set.seed(6)
   state <- .Random.seed
@@ -113,7 +113,7 @@ test_that("fixed replicas preserve contexts and repeated settings are explicit",
     expect_error(do.call(buffered_loo_design, c(args, list(repetition = bad))), "integer count")
   }
   target <- c(args, list(target = repeated_buffer_target(), target_provenance = "external distribution",
-                         repetition = 2L, base_mass = c(0, rep(1, 8L))))
+                         repetition = 2L, matching = "quantile_closest", base_mass = c(0, rep(1, 8L))))
   expect_error(do.call(target_buffered_loo_design, target), "equal validation")
   expect_error(do.call(target_buffered_lmo_design, target), "equal validation")
   expect_s3_class(do.call(target_buffered_loo_design,

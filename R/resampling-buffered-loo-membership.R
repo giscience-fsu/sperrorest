@@ -214,6 +214,8 @@ finish_buffered_loo <- function(registry, predictors, planned, settings, mass, t
       }
     }
     comparisons$transformed_unit <- if (settings$distance_transform == "identity") "m" else "1"
+    stats$optimization <- buffer_matching_diagnostics(settings, planned, tasks$ordinary_m,
+      tasks$realized_m, tasks$base_mass, reference, metric)
     stats$comparison <- comparisons
     stats$improved_over_ordinary <- after < before
   }

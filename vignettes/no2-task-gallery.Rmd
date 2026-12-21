@@ -133,7 +133,14 @@ designs[["LOO"]] <- buffered_loo_design(
 
 ### Adapt the radius to deployment conditions
 
-Why choose a single buffer radius when the map contains both densely and sparsely monitored areas? Target-informed buffering uses the distribution of nearest-training distances at deployment to assign desired prediction distances to the validation sites. For LOO, it selects an attainable distance as close as possible to the assigned target; for LMO, it selects one common exclusion radius per group to approximate the assigned distances jointly. The groups share a fitted model, reducing the number of fits relative to LOO.
+Why choose a single buffer radius when the map contains both densely and
+sparsely monitored areas? Target-informed buffering chooses feasible guard
+radii to bring the pooled distribution of validation prediction distances
+closer to deployment. Assigning a target distance independently to each
+station can inflate distances because buffering can only increase them.
+LOO jointly assigns attainable distances to ranks of the deployment
+distribution. LMO adjusts a shared guard per group and uses fewer model
+fits. Its shared guards generally require a heuristic search.
 
 The guard radius specifies which stations to exclude. The realized distance
 also depends on where the retained stations lie and, for LMO, on the union
@@ -156,7 +163,8 @@ By default, target-buffered LOO adds one ordinary LOO repetition. Here one
 buffered repetition and one ordinary repetition yield 400 tasks and would
 require 400 fits per learner. The ordinary tasks add short-distance
 prediction conditions, which may help cover the deployment distribution.
-This does not guarantee closer unweighted alignment. Set
+The optimizer accounts for the ordinary tasks in the pooled population.
+Set
 `include_unbuffered = FALSE` to use only the buffered tasks.
 
 The optional CAST integration provides k-fold nearest-neighbour distance
@@ -186,15 +194,18 @@ Blue sites are used for fitting, orange triangles are held out, and grey
 sites are excluded.
 
 ```{r split-maps, fig.height=7.5, fig.cap="Selected validation splits with common map extent and coordinate scaling. The dashed circles show assigned buffer radii around the held-out stations."}
+loo_guards <- designs[["Target-buffered LOO"]]$diagnostics$buffered_loo$tasks$nominal_buffer_m
+lmo_guards <- designs[["Target-buffered LMO"]]$diagnostics$buffered_lmo$splits$nominal_buffer_m
 illustrated <- c("Random k-fold" = 1, "LOBO CV" = 2, "LOO" = 1,
-  "Target-buffered LOO" = 131, "Target-buffered LMO" = 39, "kNNDM" = 7)
+  "Target-buffered LOO" = which.max(loo_guards),
+  "Target-buffered LMO" = which.max(lmo_guards), "kNNDM" = 7)
 plot_validation_split(designs, split = illustrated[names(designs)], guard_zones = TRUE) +
   facet_wrap(~ design, ncol = 3)
 ```
 
 Unbuffered LOO holds out one station and retains all 199 others. The
-illustrated target-buffered LOO split excludes 35 other stations within
-its 67 km guard. The target-buffered LMO split uses one common radius for
+target-buffered LOO split illustrates exclusions within a guard.
+The target-buffered LMO split uses one common radius for
 its five held-out stations. A circle in a sparsely monitored area can be
 empty. A station outside one circle can be excluded by another.
 The distributions below use all splits, including a repeated LMO design introduced next.
@@ -204,9 +215,8 @@ The distributions below use all splits, including a repeated LMO design introduc
 A balanced repetition holds out every monitoring station once again, but
 changes the training context. With five repetitions, target-buffered LMO
 produces 1,000 tasks from the same 200 observed cases, requiring 200 fits
-if an outcome model is assessed. The pooled quantile assignment samples
-the target-distance distribution more finely; it does not guarantee
-that the assigned distances are attainable in the monitoring network.
+if an outcome model is assessed. The search scores guards jointly across the five repetitions. New groups can
+provide training contexts that are unattainable in a single repetition.
 
 ```{r repeated-lmo}
 designs[["Target-buffered LMO (5 repeats)"]] <- target_buffered_lmo_design(
@@ -327,35 +337,17 @@ ggplot(summary, aes(mismatch, design)) +
 ```
 
 Random k-fold and unbuffered LOO typically predict closer to training
-stations than deployment does. LOBO CV goes in the opposite direction
-and has the largest distance mismatch (63.41 km). Target-informed
-buffering reduces the mismatch to 5.15 km for LOO with the ordinary
-repetition included, and to 6.54 km for LMO. Five LMO repetitions reduce
-it further to 3.94 km. With CAST available,
-kNNDM gives the closest distance match (2.86 km) in this comparison.
-The log-population discrepancy is the same for every design
-(2.61 log-count units). The joint panels show why a closer distance
-match can still leave deployment's less populated settings poorly represented.
+stations than deployment does, while spatial blocking creates longer
+distances. The log-population discrepancy is the same under balanced holdout
+because all stations contribute equally. The joint panels show why matching
+distances can still leave sparsely populated deployment settings poorly
+represented.
 
-### What does repetition improve?
-
-Using deployment-defined quintiles for distance and log local population
-count, 21.42% of deployment mass lies in joint cells without a validation
-task in buffered LOO alone. Adding the ordinary repetition reduces this
-to 18.69%, while joint total variation remains 0.680. The added short-distance
-tasks widen support without substantially changing joint alignment.
-
-The single LMO repetition leaves 21.42% of
-deployment mass in joint cells without a validation task. Five repetitions
-reduce this fraction to 14.00%. Default marginal calibration increased
-case-level Kish ESS only from 25.81
-to 27.25 with five repetitions; joint total variation after calibration
-increased from 0.2792 to 0.2935. These comparisons use the same fixed
-seed configuration and no outcome-model fits. They illustrate diminishing
-returns imposed by sampling geometry and environmental imbalance, rather
-than an optimal number of repetitions.
-
-Which design would you choose? If distance matching were the only objective, kNNDM would be attractive in this example. If fitting a model is costly, LMO offers a compromise between alignment and the number of fits. Neither choice resolves the environmental mismatch. The relevant decision is therefore not a universal ranking of resampling methods, but which combination of design, training size and remaining mismatch is acceptable for the application. For a numerical comparison of joint mismatch, see `?diagnose_shift_multivariate`.
+Each additional LMO repetition requires another 40 fits per learner. Compare
+the single and five-repetition rows against this cost and against the
+remaining environmental mismatch. For a numerical comparison of joint
+mismatch, see `?diagnose_shift_multivariate`. To reproduce the earlier
+quantile-assigned designs, set `matching = "quantile_closest"`.
 
 ::: {.callout .exercise}
 **Try it yourself.** Change the minimum training size for target-informed

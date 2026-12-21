@@ -219,13 +219,16 @@ flowchart LR
 
 ## Characterization, diagnostics and weighting
 
-Target-buffered LOO assigns desired deployment distances for the requested
-number of repetitions, then appends one ordinary LOO repetition by default.
-The ordinary folds remove only the held-out observation, so coincident sites
-can remain in training. Each fold has its own occurrence keys. Appending
-these folds leaves the buffered assignments intact and adds short-distance
-training conditions. Check the combined empirical distribution separately
-from the buffered-only comparison. The target-buffered LOO and LMO training
+Target-buffered designs first enumerate attainable distance vectors without
+constructing training memberships, then select guards against the pooled
+deployment-distance distribution. Equal-mass singleton splits within the
+assignment limit use integrated empirical rank costs and linear assignment.
+Other designs use bounded coordinate descent over whole splits. Only the
+chosen memberships are reconstructed. Target-buffered LOO appends one fixed
+ordinary LOO repetition by default and includes it in the pooled objective.
+The ordinary folds exclude only the held-out observation, so coincident sites
+can remain in training. Each fold has its own occurrence keys. The explicit
+`"quantile_closest"` strategy retains the previous seeded selection. The target-buffered LOO and LMO training
 floors are 80% and 70%, respectively. An integer specifies a count. A fraction
 is rounded up, subject to the capacity of an ordinary one-out split. For LMO,
 the whole test group and any guard exclusions still have to fit under the

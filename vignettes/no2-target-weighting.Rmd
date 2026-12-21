@@ -81,11 +81,13 @@ target <- deployment_task(
 We start with **target-informed buffered leave-many-out (LMO) CV**.
 The preceding gallery showed how it adapts the training geometry to the
 prediction distances encountered at deployment. We use groups of five sites
-and retain at least 150 training observations in this experiment.
+and retain at least 150 training observations. We specify quantile matching
+to reproduce the validation splits used for the reported estimates.
 
 ```{r design}
 design <- target_buffered_lmo_design(
   stations, target, id = "site", group_size = 5, group_seed = 417,
+  matching = "quantile_closest",
   min_train = 150L, seed = 417, predictors = descriptor_names
 )
 ```

@@ -78,7 +78,7 @@ buffer_generation_record <- function(object, tasks, settings, distance, target,
               list(settings = settings, distance = distance, target = target))
   if (version == 2L) {
     record$repetitions <- object$repetitions
-    if (!is.null(tasks$target_quantile)) {
+    if (!is.null(tasks$target_quantile) && !identical(settings$matching, "distribution")) {
       record$assignments <- tasks[c("task_id", "obs_id", "repetition_id", "target_quantile", "desired_m")]
     }
   }

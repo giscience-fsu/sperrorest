@@ -26,6 +26,8 @@ Find a module by the work it performs. The function inventory lists the current 
 - [resampling-buffered-repetitions.R](../R/resampling-buffered-repetitions.R#L11) — Generate balanced held-out repetitions and assign stratified target distances without altering the established one-repetition path.
 - [resampling-cast-membership.R](../R/resampling-cast-membership.R#L7) — Convert CAST inputs and returned indices to checked observation positions and record which target and training data the backend received.
 - [resampling-cast.R](../R/resampling-cast.R#L72) — Adapt CAST nearest-neighbour distance matching to validation plans while recording the options that produced the folds.
+- [resampling-distribution-design.R](../R/resampling-distribution-design.R) — Enumerate attainable guard candidates and construct the selected compact memberships.
+- [resampling-distribution-matching.R](../R/resampling-distribution-matching.R) — Minimize pooled nearest-training distance mismatch by assignment or coordinate descent.
 - [resampling-target-distances.R](../R/resampling-target-distances.R#L6) — Compute deployment distance distributions and assign desired distances for target-informed resampling.
 
 ## Task descriptors

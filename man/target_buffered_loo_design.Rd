@@ -22,7 +22,8 @@ target_buffered_loo_design(
   repetition = 1L,
   include_unbuffered = TRUE,
   distance_transform = c("identity", "log1p"),
-  distance_scale_m = 1000
+  distance_scale_m = 1000,
+  matching = c("distribution", "quantile_closest")
 )
 }
 \arguments{
@@ -88,62 +89,70 @@ compares absolute differences in metres. \code{"log1p"} compares
 
 \item{distance_scale_m}{Positive finite scalar in metres setting the
 transition between nearly linear and logarithmic matching.}
+
+\item{matching}{Distance matching strategy. The default \code{"distribution"}
+minimizes pooled empirical Wasserstein-1 discrepancy. Use
+\code{"quantile_closest"} to reproduce the previous seeded selection.}
 }
 \value{
 A compact validation design as in \code{\link[=buffered_loo_design]{buffered_loo_design()}}, with
-target distribution, assignment, feasibility and mismatch diagnostics.
+target distribution, attainable distances and optimization diagnostics.
 }
 \description{
 Build a compact target-informed buffered leave-one-out design
 }
 \details{
-Shuffle validation observations reproducibly and assign each a
-weighted deployment quantile at the midpoint of its base-mass interval.
-A zero-mass observation uses the interval boundary and still has a fold.
-Select the closest attainable first-neighbour distance. Equal differences
-favour the smaller distance and retain more training observations. Whole
-distance ties are retained or excluded together. Positive-mass undefined
-target distances are errors. Zero-mass rows are retained for inspection.
+Independent target-quantile assignments can inflate realized
+distances because buffering can only increase the nearest-training
+distance. Distribution matching instead chooses attainable distances
+jointly across repetitions, including any fixed ordinary LOO tasks.
+It matches the marginal distance distribution. Environmental and other
+task differences can still warrant target-oriented weighting.
 
-At zero lag, observation-wise design permits retaining other colocated
-observations. Target-informed selection can also exclude that zero
-group by an inclusive threshold. The output shows whether each threshold
-is inclusive. It reports exact, out-of-range and between-step assignments
-and the weighted Wasserstein mismatch in metres before and after generation.
+With equally weighted positive-mass tasks and at most 2,000 such tasks,
+the assignment is globally optimal on the selected scale, up to numerical
+precision. Each candidate distance is scored by its integrated absolute
+difference from the weighted empirical deployment quantile function over
+one equal-probability rank interval. A compiled linear assignment solver
+assigns all rank intervals jointly. At a candidate-level cost tie, the
+larger training set wins. Total training size is not optimized across
+equivalent assignments.
 
-A log objective emphasizes shorter distances relative to longer ones,
-which can be useful when distances span orders of magnitude. It changes
-the scoring of feasible candidates. Candidate geometry, assigned target
-distances and guard radii remain in metres. The comparison table retains
-\code{wasserstein_m} and also reports \code{wasserstein_transformed} on the selected
-scale with \code{transformed_unit} equal to \code{"1"} for dimensionless log
-mismatch and \code{"m"} for identity. These are distributional comparisons.
-They differ from the objective used to choose each split. The new
-settings enter generation provenance, so generation fingerprints can
-differ from version 4.0.0 even for identical splits.
-This quantile-to-attainable-distance assignment is a sperrorest design.
-CAST's \link[=nndm_design]{NNDM} uses the algorithm of Milà et al. (2022).
-Alignment is approximate and can be worse than ordinary LOO. Weights here
-describe target and validation distributions for generation.
+For unequal positive masses or larger assignment problems, coordinate
+descent starts at the unbuffered design and changes one split at a time
+to improve the pooled objective. It can revisit and shrink guards.
+Ties favour a larger training set without worsening the objective.
+Zero-mass tasks stay unbuffered. The heuristic is limited to eight sweeps
+and a deterministic work budget. A candidate workspace limit of ten
+million distance entries can require fewer repetitions or a higher
+\code{min_train}. Stopping status and global optimality appear in
+\code{diagnostics$buffered_loo$optimization}.
 
-For repeated generation, equal observation base masses are required.
-Each repetition visits one subinterval of every coarse target-quantile
-stratum. Together the repetitions visit equally spaced midpoint quantiles,
-with a separate seeded observation shuffle per repetition. The assigned
-target distance, guard radius and realized nearest-training distance
-can differ. The realized contexts can repeat, and cost increases with
-the number of repetitions.
+A log objective emphasizes shorter distances relative to longer ones
+when distances span orders of magnitude. Radii, realized distances and
+feasibility constraints still use metres. The comparison table gives
+\code{wasserstein_m} and \code{wasserstein_transformed}, with \code{transformed_unit}
+equal to \code{"1"} for dimensionless log mismatch or \code{"m"} for identity.
+The optimization record gives the baseline, final objective and a
+mismatch lower bound on both scales. This bound integrates the excess
+of the deployment CDF over the unbuffered CDF. It can be unattainable
+because training-size floors and discrete guard radii further constrain
+the design. The gap above it is not generally optimizer error.
+
+Explicit \code{"quantile_closest"} uses seeded, shuffled weighted midpoint
+quantiles and selects each closest attainable distance independently.
+This legacy method requires equal base masses for repetitions and can
+worsen mismatch. Individual assigned-distance and feasibility fields are
+unavailable under distribution matching. The assignment seed has no
+effect on the new strategy. Settings enter generation provenance.
 
 With n observations and r target-buffered repetitions the design has
-n * (r + 1) tasks and model fits per learner by default, or n * r with
-include_unbuffered = FALSE. Each observation's base mass is used in each
-repetition. Ordinary tasks have zero assigned radius and no assigned
-target quantile or distance. They add short-distance training contexts,
-which can improve support for weighting even if the unweighted distance
-distribution moves away from deployment. A higher training-size floor
-preserves more training information and can limit attainable distances.
-With small samples or coincident observations, check the realized split
-sizes and distance comparisons in the generation diagnostics.
+n * (r + 1) tasks and fits per learner by default, or n * r with
+\code{include_unbuffered = FALSE}. Each observation's base mass is reused in
+every repetition. An inclusive zero guard can exclude coincident sites
+from a buffered split. The appended ordinary repetition always retains
+other coincident observations. Higher minimum training sizes preserve
+training information and can limit attainable distances.
 }
 \examples{
 if (requireNamespace("sf", quietly = TRUE) && requireNamespace("units", quietly = TRUE)) {

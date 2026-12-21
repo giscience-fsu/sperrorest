@@ -29,7 +29,8 @@ sources <- list(
 target <- deployment_task(observations, locations, id = "site", newid = "cell",
                           source_provenance = sources)
 buffered <- target_buffered_lmo_design(observations, target, id = "site",
-  group_size = 10L, min_train = 100L, group_seed = 41L, seed = 41L)
+  group_size = 10L, min_train = 100L, group_seed = 41L, seed = 41L,
+  matching = "quantile_closest")
 membership <- split_membership(buffered)
 partitions <- lapply(split(membership, membership$split_id), function(rows) {
   list(train = rows$registry_row[rows$role == "train"],

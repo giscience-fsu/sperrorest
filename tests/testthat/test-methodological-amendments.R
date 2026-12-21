@@ -4,7 +4,7 @@ test_that("target-buffered LOO appends ordinary LOO without changing the assigne
   d <- data.frame(site = letters[1:12], x = c(0, 0, seq(10, 100, 10)), y = 0)
   target <- data.frame(distance_m = c(0, 5, 20, 50), mass = 1)
   build <- function(...) target_buffered_loo_design(d, target, c("x", "y"), "site",
-    3857, target_provenance = "metres", seed = 12L, ...)
+    3857, target_provenance = "metres", seed = 12L, matching = "quantile_closest", ...)
   ordinary <- buffered_loo_design(d, c("x", "y"), "site", 3857)
   set.seed(10)
   rng <- .Random.seed

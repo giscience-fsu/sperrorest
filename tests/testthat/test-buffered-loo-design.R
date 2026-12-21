@@ -11,7 +11,7 @@ external_buffered_design <- function(data, distances, mass = rep(1, length(dista
   target_buffered_loo_design(data, data.frame(distance_m = distances, mass = mass),
     coords = c("x", "y"), id = "id", crs = 3857,
     target_provenance = list(source = "Hand-calculated point distances"),
-    min_train = min_train, include_unbuffered = FALSE, ...)
+    min_train = min_train, include_unbuffered = FALSE, matching = "quantile_closest", ...)
 }
 
 test_that("fixed radii exclude whole distance groups and preserve registry order", {

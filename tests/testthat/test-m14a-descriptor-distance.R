@@ -37,9 +37,9 @@ test_that("log distance matching changes the chosen distance, not its units", {
   common <- list(data = d, target = target, coords = c("x", "y"), id = "id",
     crs = 3857, min_train = 1L, target_provenance = "synthetic")
   loo <- function(...) do.call(target_buffered_loo_design,
-    c(common, list(include_unbuffered = FALSE, ...)))
+    c(common, list(include_unbuffered = FALSE, matching = "quantile_closest", ...)))
   lmo <- function(...) do.call(target_buffered_lmo_design,
-    c(common, list(groups = as.list(1:3), ...)))
+    c(common, list(groups = as.list(1:3), matching = "quantile_closest", ...)))
   a <- loo()
   b <- loo(distance_transform = "log1p", distance_scale_m = 1000)
   expect_identical(a, loo(distance_transform = "identity"))

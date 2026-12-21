@@ -26,7 +26,8 @@ target_buffered_lmo_design(
   predictors = character(),
   repetition = 1L,
   distance_transform = c("identity", "log1p"),
-  distance_scale_m = 1000
+  distance_scale_m = 1000,
+  matching = c("distribution", "quantile_closest")
 )
 }
 \arguments{
@@ -94,9 +95,10 @@ reordering using supplied stable observation IDs.}
 \item{comparison_buffer_m}{Optional fixed radius in metres for comparison.
 The comparison is marked unavailable if any split violates min_train.}
 
-\item{comparison_loo}{Also compare with target-informed buffered LOO using
-the same desired-distance assignment, masses, coincidence rule and minimum
-training size. This adds a separate distance scan.}
+\item{comparison_loo}{Compare with target-buffered LOO under the same
+strategy, scale, masses, coincidence rule and minimum training size.
+The comparison omits the appended ordinary LOO repetition. For
+\code{"quantile_closest"}, the two designs share their assigned distances.}
 
 \item{predictors}{Names of attributes allowed into characterization
 callbacks. Only declare predictors here. IDs, coordinates and response
@@ -111,40 +113,39 @@ compares absolute differences in metres. \code{"log1p"} compares
 
 \item{distance_scale_m}{Positive finite scalar in metres setting the
 transition between nearly linear and logarithmic matching.}
+
+\item{matching}{Distance matching strategy. The default \code{"distribution"}
+minimizes pooled empirical Wasserstein-1 discrepancy. Use
+\code{"quantile_closest"} to reproduce the previous seeded selection.}
 }
 \value{
 A compact validation design as in \code{\link[=buffered_lmo_design]{buffered_lmo_design()}}, with
-desired distances, split feasibility and Wasserstein comparisons.
-The group objective uses base-mass-weighted absolute discrepancies on
-the selected scale. The split diagnostics record that objective in
-\code{objective_transformed} and the physical discrepancy for the chosen
-split in \code{objective_m}. The latter remains in metres. See
-\code{\link[=target_buffered_loo_design]{target_buffered_loo_design()}} for the transformed Wasserstein columns.
+shared guard radii, attainable distances and optimization diagnostics.
 }
 \description{
 Build a compact target-informed buffered leave-many-out design
 }
 \details{
-Assign desired distances by the weighted empirical quantile method
-of \code{\link[=target_buffered_loo_design]{target_buffered_loo_design()}}. For each group, search every distinct
-feasible shared training set obtainable by increasing a common radius.
-Minimize the base-mass-weighted absolute error to the assigned distances.
-Equal scores favour the largest retained sample. A group with zero total
-validation mass stays at its unbuffered baseline. An inclusive zero
-threshold can remove other coincident observations. Exact split-wise
-optimization can still leave substantial distributional mismatch.
-This common-radius search is a sperrorest design. CAST's
-\link[=knndm_design]{kNNDM} uses the algorithm of Linnenbrink et al. (2024).
+Each group shares one training set. By default, evaluate changes
+to each feasible common radius by their effect on the pooled, mass-weighted
+Wasserstein distance across all groups and repetitions. The search starts
+unbuffered and can increase or decrease previously selected radii.
+It cannot worsen mismatch on the selected scale beyond numerical precision,
+but is generally heuristic. Singleton groups use the same assignment as
+\code{\link[=target_buffered_loo_design]{target_buffered_loo_design()}} when the populations are equivalent.
+See that help page for limits, scale, tie handling and the lower bound.
+
+Use \code{matching = "quantile_closest"} to reproduce the legacy design that
+minimizes weighted absolute error to individually assigned distances within
+each group. That strategy requires equal base masses for repetitions.
+In the default strategy, \code{desired_m}, \code{target_quantile}, \code{feasibility},
+and the legacy per-group \code{objective_m} and \code{objective_transformed} are
+unavailable. The pooled objective appears in \code{diagnostics$buffered_lmo$optimization}.
 
 Group and assignment seeds are separate. Randomization restores the
-caller's RNG kinds and saved .Random.seed. R's internal Box-Muller cache
-is outside that representable state.
-For multiple repetitions, equal base masses are required and target
-quantiles are stratified across repetitions as in
-\code{\link[=target_buffered_loo_design]{target_buffered_loo_design()}}. Each group still uses a single guard
-radius, which can differ from both the target and realized distances.
-Supplied groups and discrete attainable memberships can yield repeated
-training contexts. Each split remains a separate fit.
+caller's saved RNG state. Group generation remains unchanged and is
+distinct from CAST's \link[=knndm_design]{kNNDM} (Linnenbrink et al., 2024).
+Training contexts can repeat. Each split remains a separate fit.
 }
 \examples{
 if (requireNamespace("sf", quietly = TRUE) && requireNamespace("units", quietly = TRUE)) {

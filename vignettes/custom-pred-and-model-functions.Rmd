@@ -74,7 +74,9 @@ station network. We then calibrate the assessment weights using geographic
 prediction distance and log-transformed local population count. The latter
 helps account for differences in environmental conditions between monitoring
 stations and grid cells. Both descriptors are defined without using NO₂
-observations. The five original predictors are retained for outcome modeling.
+observations. We specify the earlier quantile-matching strategy to reproduce
+the published tutorial example. The five original predictors are retained for
+outcome modeling.
 
 ```{r design}
 stations$log_population <- log1p(stations$pop_dens_local)
@@ -85,6 +87,7 @@ target <- deployment_task(stations, locations, id = "site", newid = "cell",
                           predictors = "log_population")
 design <- target_buffered_lmo_design(
   stations, target, id = "site", group_size = 5, group_seed = 417,
+  matching = "quantile_closest",
   min_train = 150L, seed = 417, predictors = "log_population"
 )
 ```

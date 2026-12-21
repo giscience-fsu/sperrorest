@@ -7,7 +7,7 @@ lmo_stats <- function(design) design$diagnostics$buffered_lmo
 lmo_external <- function(d, distance, mass = rep(1, length(distance)), ..., min_train = 1L) {
   target_buffered_lmo_design(d, data.frame(distance_m = distance, mass = mass),
     c("x", "y"), "id", 3857, target_provenance = "Hand-calculated point distances",
-    min_train = min_train, ...)
+    min_train = min_train, matching = "quantile_closest", ...)
 }
 
 test_that("fixed LMO unions overlapping buffers and keeps ordered group membership", {
@@ -126,9 +126,9 @@ test_that("singleton LMO retains LOO keys, quantile assignments and descriptors"
   target <- data.frame(distance_m = c(5, 20, 30), mass = c(1, 4, 2))
   mass <- c(2, 2, 1, 1, 5, 1)
   a <- target_buffered_loo_design(d, target, c("x", "y"), "id", 3857, seed = 7L,
-    base_mass = mass, target_provenance = "Synthetic", min_train = 1L, include_unbuffered = FALSE)
+    base_mass = mass, target_provenance = "Synthetic", matching = "quantile_closest", min_train = 1L, include_unbuffered = FALSE)
   b <- target_buffered_lmo_design(d, target, c("x", "y"), "id", 3857, seed = 7L,
-    group_size = 1, base_mass = mass, target_provenance = "Synthetic", min_train = 1L)
+    group_size = 1, base_mass = mass, target_provenance = "Synthetic", matching = "quantile_closest", min_train = 1L)
   expect_identical(a$identity, b$identity)
   expect_identical(a$partitions, b$partitions)
   expect_identical(a$tasks, b$tasks)

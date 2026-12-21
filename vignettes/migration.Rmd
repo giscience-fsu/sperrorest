@@ -77,4 +77,13 @@ full argument contract. For modern callbacks, see `?model_spec` and
 [probabilistic prediction](custom-pred-and-model-functions.html).
 For saving and sharing results, see [reproducible model validation](reproducible-spatial-validation.html).
 
+## Reproduce earlier target-buffered designs
+
+The default of `target_buffered_loo_design()` and `target_buffered_lmo_design()`
+is now pooled distance-distribution matching. To reconstruct a design
+generated with the seeded quantile assignments of 4.0.0 or early development
+versions, set `matching = "quantile_closest"` and reuse its original settings,
+including the distance transformation where applicable. Saved memberships
+and predictions can still be assessed directly.
+
 ## References

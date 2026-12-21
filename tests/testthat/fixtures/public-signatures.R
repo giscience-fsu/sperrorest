@@ -218,7 +218,8 @@ target_buffered_loo_design <- function(data, target, coords = NULL, id = NULL,
                                        predictors = character(), repetition = 1L,
                                        include_unbuffered = TRUE,
                                        distance_transform = c("identity", "log1p"),
-                                       distance_scale_m = 1000) NULL
+                                       distance_scale_m = 1000,
+                                       matching = c("distribution", "quantile_closest")) NULL
 
 # Compact buffered LMO constructors introduced in M3c.
 buffered_lmo_design <- function(data, coords = NULL, id = NULL, crs = NULL,
@@ -237,7 +238,8 @@ target_buffered_lmo_design <- function(data, target, coords = NULL, id = NULL,
                                        comparison_loo = FALSE, predictors = character(),
                                        repetition = 1L,
                                        distance_transform = c("identity", "log1p"),
-                                       distance_scale_m = 1000) NULL
+                                       distance_scale_m = 1000,
+                                       matching = c("distribution", "quantile_closest")) NULL
 
 # Optional CAST validation constructors introduced in M3d.
 nndm_design <- function(data, target, coords = NULL, id = NULL, crs = NULL,

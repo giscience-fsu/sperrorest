@@ -2,11 +2,18 @@
 
 # sperrorest 4.0.0.9000
 
+- Target-buffered LOO and LMO now minimize pooled distance mismatch by default.
+  Equal-mass singleton tasks use exact empirical Wasserstein assignment within
+  the documented workspace limit. Grouped and unequal-mass tasks use bounded
+  coordinate descent. Use `matching = "quantile_closest"` to reproduce the
+  previous seeded assignment. Diagnostics report the objective, stopping status
+  and a lower bound on mismatch that buffering cannot remove.
+
 - Built-in descriptors compare only the predictor inputs they use. Diagnostics
   identify incompatible descriptor fields. Stored descriptor identifiers are
   preserved.
 - Target-buffered LOO and LMO optionally match distances on a log1p scale.
-  Physical distances and default selections are unchanged. Generation records
+  Physical distances and guard constraints remain in metres. Generation records
   identify the objective, and diagnostics show Wasserstein mismatch on both scales.
 - Highlight the scientific foundations of target-weighted validation and
   spatial hyperparameter tuning.
