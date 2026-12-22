@@ -15,8 +15,9 @@
 - Target-buffered LOO and LMO optionally match distances on a log1p scale.
   Physical distances and guard constraints remain in metres. Generation records
   identify the objective, and diagnostics show Wasserstein mismatch on both scales.
-- Highlight the scientific foundations of target-weighted validation and
-  spatial hyperparameter tuning.
+- Explain the scientific foundations of spatial resampling, spatial tuning,
+  and target-weighted cross-validation in the README, package help and
+  tutorials, and clarify which publications to cite for each method.
 
 # sperrorest 4.0.0
 

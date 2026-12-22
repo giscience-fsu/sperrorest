@@ -50,6 +50,8 @@ Inside each outer training set, split the observations into western
 and eastern halves. caret trains on one half and assesses on the other,
 then reverses their roles. It uses inner RMSE to choose the pruning
 parameter `cp` and fits the selected tree to the full outer training set.
+Spatial dependence can affect both parameter selection and performance
+assessment [@Schratz2019].
 
 ```{r inner-blocks}
 inner_test <- function(data) {
@@ -124,7 +126,6 @@ learning procedure under the outer design.
 
 See also the [mlr3 interoperability tutorial](mlr3-interoperability.html)
 and the [tidymodels interoperability tutorial](tidymodels-interoperability.html) for the
-same separation of inner learning and outer assessment. Spatial dependence
-can affect both tuning and assessment [@Schratz2019].
+same separation of inner learning and outer assessment.
 
 ## References

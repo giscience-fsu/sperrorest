@@ -12,9 +12,23 @@ predictions contribute to performance measures. These steps can be reused
 independently, for spatial and ordinary nonspatial data.
 }
 \details{
-Cite Brenning (2012) for the original package. Cite Brenning and
-Suesse (2026) for deployment-oriented assessment or support-adjusted
-validation, according to the method used.
+\href{https://doi.org/10.1109/IGARSS.2012.6352393}{Brenning (2012)}
+introduced the package and its spatial cross-validation and bootstrap
+methods. \href{https://doi.org/10.1016/j.ecolmodel.2019.06.002}{Schratz et al. (2019)}
+show why the choice of spatial resampling matters both when tuning a
+learner and when assessing its predictions.
+
+\href{https://arxiv.org/abs/2603.29981}{Brenning and Suesse (2026)}
+develop the deployment-oriented framework underlying version 4. Target-weighted
+cross-validation matches the contribution of held-out tasks to a specified
+deployment population using descriptors such as prediction distance and
+environmental conditions. Pooled Wasserstein distance matching for buffered
+designs is a subsequent package extension for generating validation tasks.
+
+Support-adjusted validation addresses measurement error and
+spatial change of support under separate assumptions. See the references
+for that method and \code{citation("sperrorest")} for the software citation.
+
 Verified occurrence correspondence, execution declarations and separately
 reusable predictions support independent reassessment. Reproduction of
 the original experiment also relies on archived inputs, implementation,
@@ -119,7 +133,7 @@ Hyperparameter tuning and performance assessment of statistical and machine-lear
 Ecological Modelling, 406, 109–120. \doi{10.1016/j.ecolmodel.2019.06.002}
 
 Brenning, A. and Suesse, T. (2026). Aligning Validation with Deployment in
-Spatial Prediction: Target-Weighted Cross-Validation. arXiv preprint.
+Spatial Prediction: Target-Weighted Cross-Validation. arXiv preprint 2603.29981.
 \doi{10.48550/arXiv.2603.29981}
 
 Brenning, A. and Suesse, T. (2026). Support-adjusted validation metrics

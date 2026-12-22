@@ -9,6 +9,19 @@
 #' predictions contribute to performance measures. These steps can be reused
 #' independently, for spatial and ordinary nonspatial data.
 #'
+#' [Brenning (2012)](https://doi.org/10.1109/IGARSS.2012.6352393)
+#' introduced the package and its spatial cross-validation and bootstrap
+#' methods. [Schratz et al. (2019)](https://doi.org/10.1016/j.ecolmodel.2019.06.002)
+#' show why the choice of spatial resampling matters both when tuning a
+#' learner and when assessing its predictions.
+#'
+#' [Brenning and Suesse (2026)](https://arxiv.org/abs/2603.29981)
+#' develop the deployment-oriented framework underlying version 4. Target-weighted
+#' cross-validation matches the contribution of held-out tasks to a specified
+#' deployment population using descriptors such as prediction distance and
+#' environmental conditions. Pooled Wasserstein distance matching for buffered
+#' designs is a subsequent package extension for generating validation tasks.
+#'
 #' @section Three scientific questions:
 #' 1. **Which prediction tasks should be validated?** Construct reusable
 #'    designs and describe the training context and prediction locations.
@@ -40,9 +53,10 @@
 #' interface retains historical metrics and permutation-based variable
 #' importance.
 #'
-#' @details Cite Brenning (2012) for the original package. Cite Brenning and
-#'   Suesse (2026) for deployment-oriented assessment or support-adjusted
-#'   validation, according to the method used.
+#' @details Support-adjusted validation addresses measurement error and
+#'   spatial change of support under separate assumptions. See the references
+#'   for that method and `citation("sperrorest")` for the software citation.
+#'
 #'   Verified occurrence correspondence, execution declarations and separately
 #'   reusable predictions support independent reassessment. Reproduction of
 #'   the original experiment also relies on archived inputs, implementation,
@@ -102,7 +116,7 @@
 #' Ecological Modelling, 406, 109–120. \doi{10.1016/j.ecolmodel.2019.06.002}
 #'
 #' Brenning, A. and Suesse, T. (2026). Aligning Validation with Deployment in
-#' Spatial Prediction: Target-Weighted Cross-Validation. arXiv preprint.
+#' Spatial Prediction: Target-Weighted Cross-Validation. arXiv preprint 2603.29981.
 #' \doi{10.48550/arXiv.2603.29981}
 #'
 #' Brenning, A. and Suesse, T. (2026). Support-adjusted validation metrics

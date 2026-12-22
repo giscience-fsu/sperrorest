@@ -36,7 +36,12 @@ if (!ready) {
 
 Imagine that you have been asked to map zinc concentrations across a floodplain. You have measurements at 155 locations and can fit a regression model, but you cannot directly check its predictions everywhere on the map. Cross-validation offers a way to investigate prediction error: temporarily withhold observations, fit the model to the remaining data, and predict the withheld values.
 
-The crucial choice is what to withhold. Predicting between nearby sampling sites is a different problem from predicting in a poorly sampled part of the floodplain. We will explore this distinction before considering a more ambitious national mapping application.
+The crucial choice is what to withhold. Spatial resampling controls the
+separation between training and held-out locations [@Brenning2012].
+Deployment-oriented validation also asks how often those prediction
+conditions occur in the intended map domain. Predicting between nearby
+sampling sites and predicting in a sparsely sampled part of the floodplain
+can contribute differently to deployment risk [@BrenningSuesse2026].
 
 In this tutorial, we compare two cross-validation designs for the same
 regression model. Along the way, you will learn to inspect spatial folds,

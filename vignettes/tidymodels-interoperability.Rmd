@@ -52,6 +52,8 @@ CV. The recipe logs normalized river distance with a small offset, then
 centres and scales both predictors on the current analysis half. The
 workflow chooses the ridge penalty by inner RMSE and re-estimates the
 recipe on all the outer training observations for its final fit.
+Spatial dependence can affect both parameter selection and performance
+assessment [@Schratz2019].
 
 ```{r inner-blocks}
 inner_test <- function(data) {
@@ -138,7 +140,6 @@ learning procedure under the outer design.
 
 See also the [mlr3 interoperability tutorial](mlr3-interoperability.html)
 and the [caret interoperability tutorial](caret-interoperability.html) for the
-same separation of inner learning and outer assessment. Spatial dependence
-can affect both tuning and assessment [@Schratz2019].
+same separation of inner learning and outer assessment.
 
 ## References
