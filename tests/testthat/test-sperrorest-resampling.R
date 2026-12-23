@@ -70,6 +70,20 @@ test_that("partition_disc() output is of correct length", {
   expect_equal(length(parti[[1]]), 5)
 })
 
+test_that("partition_disc() supports tibble input", {
+  skip_if_not_installed("tibble")
+  df <- data.frame(x = c(0, 3, 6, 7, 20), y = c(0, 4, 0, 0, 0))
+  tb <- tibble::as_tibble(df)
+  expect_identical(
+    partition_disc(tb, radius = 5, buffer = 1),
+    partition_disc(df, radius = 5, buffer = 1)
+  )
+  expect_identical(
+    partition_loo(tb, buffer = 1),
+    partition_loo(df, buffer = 1)
+  )
+})
+
 # partition_loo() Mon Feb  6 22:22:34 2017 ------------------------------
 
 test_that("partition_loo() output is of correct length", {
