@@ -795,8 +795,8 @@ partition_disc <- function(data,
     for (i in index) {
       if (!is.null(buffer) | radius >= 0) {
         di <- planar_pair_distance(
-          data[, coords[1]], data[, coords[2]],
-          data[i, coords[1]], data[i, coords[2]]
+          data[, coords[1], drop = TRUE], data[, coords[2], drop = TRUE],
+          data[i, coords[1], drop = TRUE], data[i, coords[2], drop = TRUE]
         )
       }
       train_sel <- numeric()
