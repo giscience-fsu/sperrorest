@@ -79,6 +79,9 @@ scan_lmo_split <- function(context, registry, test, label, min_train, coincident
   if (unbuffered_n < min_train) {
     stop("Unbuffered validation group ", label, " violates min_train after location exclusion.")
   }
+  if (identical(candidates_only, "path")) {
+    return(buffer_guard_path(distance, lag, min_train))
+  }
   if (candidates_only) {
     candidates <- lmo_threshold_candidates(distance, lag, min_train)
     return(list(distance = candidates$realized, radius = candidates$radius))

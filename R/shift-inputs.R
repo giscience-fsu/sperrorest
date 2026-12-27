@@ -24,6 +24,7 @@ shift_keyed_vector <- function(value, keys, label) {
 
 # Report the first mismatching field, with compact values for simple metadata.
 shift_descriptor_conflict <- function(name, field, validation, deployment) {
+  # Keep error messages short when a descriptor carries a complex definition.
   values <- function(x) {
     if (is.null(x)) {
       return("<absent>")

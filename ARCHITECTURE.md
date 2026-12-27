@@ -219,11 +219,16 @@ flowchart LR
 
 ## Characterization, diagnostics and weighting
 
-Target-buffered designs first enumerate attainable distance vectors without
-constructing training memberships, then select guards against the pooled
-deployment-distance distribution. Equal-mass singleton splits within the
+Target-buffered designs order reference sites by their minimum distance to
+a held-out group. Complete tie blocks determine the guard ranks at which
+the training set can change. One scan establishes attainable endpoints.
+Later visits regenerate a single split and compute its nearest-training
+distances at requested ranks. Deployment CDF integrals are indexed once,
+so coordinate scores depend on the other validation tasks and binary
+lookups on the complete deployment support. Equal-mass singleton splits within the
 assignment limit use integrated empirical rank costs and linear assignment.
-Other designs use bounded coordinate descent over whole splits. Only the
+Other designs use bounded coordinate descent over whole splits. A shortlist
+limits the number of guard vectors scored per visit on large designs. Only the
 chosen memberships are reconstructed. Target-buffered LOO appends one fixed
 ordinary LOO repetition by default and includes it in the pooled objective.
 The ordinary folds exclude only the held-out observation, so coincident sites

@@ -231,6 +231,15 @@ universal recommendation. Some repeated tasks can have identical retained
 training sets, particularly with LOO. They remain distinct task occurrences;
 repeated fitting can also sample variability of stochastic learners.
 
+For larger networks, the design can have millions of feasible guards.
+The default search generates candidates one split at a time. In
+`matching_control`, `candidate_entries` bounds the active table of task
+distances, while `candidate_budget` limits the number of guards scored per
+visit in budgeted mode. Both modes use every eligible deployment cell.
+Check `diagnostics$buffered_lmo$optimization` for the stopping reason.
+A complete search within each group can still miss a better combination
+of guards across groups.
+
 ## 5. Gallery: marginal task distributions
 
 How far is a prediction location from the nearest training station?

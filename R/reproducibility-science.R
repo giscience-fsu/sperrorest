@@ -25,6 +25,9 @@ report_validation_design <- function(design, declaration) {
     }
     gen <- recorded[[buffer]]
     settings <- gen$settings
+    # Carry the recorded controls into reports without filling missing fields
+    # from a later optimizer when reading an archived design.
+    settings <- c(settings, settings$optimization_limits)
     loo <- buffer == "buffered_loo"
     group <- if (loo) "leave-one-out" else "leave-many-out"
     label <- if (identical(settings$method, "fixed")) {
@@ -61,8 +64,9 @@ report_validation_design <- function(design, declaration) {
     planned_tasks = nrow(design$tasks), distinct_validation_cases = length(unique(design$tasks$obs_id)),
     planned_training_size = report_range(design$splits$n_train), guard_radius_m = guards,
     settings = c(report_numeric_settings(settings),
-      report_fields(settings, c("target_buffered_repetitions", "include_unbuffered", "unbuffered_repetition", "distance_scale_m")),
-      report_fields(settings, c("method", "assignment", "matching", "optimizer_version",
+      report_fields(settings, c("target_buffered_repetitions", "include_unbuffered", "unbuffered_repetition", "distance_scale_m",
+        "candidate_entries", "candidate_budget", "assignment_rows", "sweeps", "coordinate_work")),
+      report_fields(settings, c("method", "assignment", "matching", "optimizer_version", "candidate_mode",
       "target_assignment", "distance_transform", "coincident", "effective", "status"))),
     state = if (identical(label, "Sampler-generated partitions")) "unknown" else "recorded")
 }

@@ -27,7 +27,8 @@ target_buffered_lmo_design(
   repetition = 1L,
   distance_transform = c("identity", "log1p"),
   distance_scale_m = 1000,
-  matching = c("distribution", "quantile_closest")
+  matching = c("distribution", "quantile_closest"),
+  matching_control = list()
 )
 }
 \arguments{
@@ -117,6 +118,9 @@ transition between nearly linear and logarithmic matching.}
 \item{matching}{Distance matching strategy. The default \code{"distribution"}
 minimizes pooled empirical Wasserstein-1 discrepancy. Use
 \code{"quantile_closest"} to reproduce the previous seeded selection.}
+
+\item{matching_control}{Named distribution-matching settings. See Details.
+The default is an empty list.}
 }
 \value{
 A compact validation design as in \code{\link[=buffered_lmo_design]{buffered_lmo_design()}}, with
@@ -130,6 +134,8 @@ Each group shares one training set. By default, evaluate changes
 to each feasible common radius by their effect on the pooled, mass-weighted
 Wasserstein distance across all groups and repetitions. The search starts
 unbuffered and can increase or decrease previously selected radii.
+Shortlists refine common thresholds using the attainable distances of
+individual group members. The objective uses their actual base masses.
 It cannot worsen mismatch on the selected scale beyond numerical precision,
 but is generally heuristic. Singleton groups use the same assignment as
 \code{\link[=target_buffered_loo_design]{target_buffered_loo_design()}} when the populations are equivalent.

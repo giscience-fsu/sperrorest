@@ -26,14 +26,15 @@ Find a module by the work it performs. The function inventory lists the current 
 - [resampling-buffered-repetitions.R](../R/resampling-buffered-repetitions.R#L11) — Generate balanced held-out repetitions and assign stratified target distances without altering the established one-repetition path.
 - [resampling-cast-membership.R](../R/resampling-cast-membership.R#L7) — Convert CAST inputs and returned indices to checked observation positions and record which target and training data the backend received.
 - [resampling-cast.R](../R/resampling-cast.R#L72) — Adapt CAST nearest-neighbour distance matching to validation plans while recording the options that produced the folds.
-- [resampling-distribution-design.R](../R/resampling-distribution-design.R) — Enumerate attainable guard candidates and construct the selected compact memberships.
-- [resampling-distribution-matching.R](../R/resampling-distribution-matching.R) — Minimize pooled nearest-training distance mismatch by assignment or coordinate descent.
+- [resampling-distribution-candidates.R](../R/resampling-distribution-candidates.R#L7) — Index tied guard thresholds and retrieve common training distances at selected ranks.
+- [resampling-distribution-design.R](../R/resampling-distribution-design.R#L7) — Stream attainable guard candidates and construct the selected compact memberships.
+- [resampling-distribution-matching.R](../R/resampling-distribution-matching.R#L7) — Minimize pooled nearest-training distance mismatch by assignment or coordinate descent.
 - [resampling-target-distances.R](../R/resampling-target-distances.R#L6) — Compute deployment distance distributions and assign desired distances for target-informed resampling.
 
 ## Task descriptors
 
 - [descriptor-categorical-support.R](../R/descriptor-categorical-support.R#L6) — Report empirical comparisons of categorical levels and advisory support diagnostics without assigning outcome-model weights.
-- [descriptor-characterization.R](../R/descriptor-characterization.R#L72) — Evaluate the same descriptor definitions on validation or deployment tasks. Keep results keyed to occurrence IDs and attach their input provenance.
+- [descriptor-characterization.R](../R/descriptor-characterization.R#L78) — Evaluate the same descriptor definitions on validation or deployment tasks. Keep results keyed to occurrence IDs and attach their input provenance.
 - [descriptor-dependencies.R](../R/descriptor-dependencies.R#L7) — Identify which data and membership changes can invalidate each descriptor rather than treating every model-side change alike.
 - [descriptor-feature-dissimilarity.R](../R/descriptor-feature-dissimilarity.R#L7) — Compute dissimilarities in predictor space with explicit preprocessing and variable types so task populations can be compared on the same scale.
 - [descriptor-feature-distance.R](../R/descriptor-feature-distance.R#L68) — Apply a shared predictor-space distance definition to task locations and their training reference sets.

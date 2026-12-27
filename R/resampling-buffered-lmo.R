@@ -98,6 +98,8 @@ buffered_lmo_design <- function(data, coords = NULL, id = NULL, crs = NULL,
 #'   to each feasible common radius by their effect on the pooled, mass-weighted
 #'   Wasserstein distance across all groups and repetitions. The search starts
 #'   unbuffered and can increase or decrease previously selected radii.
+#'   Shortlists refine common thresholds using the attainable distances of
+#'   individual group members. The objective uses their actual base masses.
 #'   It cannot worsen mismatch on the selected scale beyond numerical precision,
 #'   but is generally heuristic. Singleton groups use the same assignment as
 #'   [target_buffered_loo_design()] when the populations are equivalent.
@@ -149,7 +151,9 @@ target_buffered_lmo_design <- function(data, target, coords = NULL, id = NULL, c
                                        repetition = 1L,
                                        distance_transform = c("identity", "log1p"),
                                        distance_scale_m = 1000,
-                                       matching = c("distribution", "quantile_closest")) {
+                                       matching = c("distribution", "quantile_closest"),
+                                       matching_control = list()) {
+  limits <- buffer_matching_limits(matching_control)
   matching <- match.arg(matching)
   distance_transform <- match.arg(distance_transform)
   distance_scale_m <- buffer_distance_scale(distance_scale_m)
@@ -189,12 +193,12 @@ target_buffered_lmo_design <- function(data, target, coords = NULL, id = NULL, c
     if (!is.finite(sum(base_mass) * as.double(repetition))) {
       stop("Repeated validation base masses must have a finite total.")
     }
-    settings <- buffer_distribution_settings(settings, repetition)
+    settings <- buffer_distribution_settings(settings, repetition, limits)
     plan <- plan_distribution_buffers(registry, grouping$groups, min_train, coincident,
-      base_mass, distribution$rows, metric, comparison_buffer_m)
+      base_mass, distribution$rows, metric, comparison_buffer_m, limits = limits)
     if (comparison_loo) {
       loo <- plan_distribution_loo(registry, min_train, coincident, base_mass,
-        repetition, distribution$rows, metric, comparison = NULL, include_unbuffered = FALSE)
+        repetition, distribution$rows, metric, comparison = NULL, include_unbuffered = FALSE, limits = limits)
       n <- length(base_mass)
       for (i in seq_along(plan$scans)) {
         rows <- (i - 1L) * n + unlist(grouping$groups[[i]], use.names = FALSE)

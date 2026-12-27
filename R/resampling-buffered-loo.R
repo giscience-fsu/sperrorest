@@ -103,6 +103,8 @@ buffered_loo_design <- function(data, coords = NULL, id = NULL, crs = NULL,
 #' @param matching Distance matching strategy. The default `"distribution"`
 #'   minimizes pooled empirical Wasserstein-1 discrepancy. Use
 #'   `"quantile_closest"` to reproduce the previous seeded selection.
+#' @param matching_control Named distribution-matching settings. See Details.
+#'   The default is an empty list.
 #' @details Independent target-quantile assignments can inflate realized
 #'   distances because buffering can only increase the nearest-training
 #'   distance. Distribution matching instead chooses attainable distances
@@ -110,7 +112,7 @@ buffered_loo_design <- function(data, coords = NULL, id = NULL, crs = NULL,
 #'   It matches the marginal distance distribution. Environmental and other
 #'   task differences can still warrant target-oriented weighting.
 #'
-#'   With equally weighted positive-mass tasks and at most 2,000 such tasks,
+#'   With equally weighted positive-mass tasks and within the assignment limit,
 #'   the assignment is globally optimal on the selected scale, up to numerical
 #'   precision. Each candidate distance is scored by its integrated absolute
 #'   difference from the weighted empirical deployment quantile function over
@@ -123,11 +125,37 @@ buffered_loo_design <- function(data, coords = NULL, id = NULL, crs = NULL,
 #'   descent starts at the unbuffered design and changes one split at a time
 #'   to improve the pooled objective. It can revisit and shrink guards.
 #'   Ties favour a larger training set without worsening the objective.
-#'   Zero-mass tasks stay unbuffered. The heuristic is limited to eight sweeps
-#'   and a deterministic work budget. A candidate workspace limit of ten
-#'   million distance entries can require fewer repetitions or a higher
-#'   `min_train`. Stopping status and global optimality appear in
-#'   `diagnostics$buffered_loo$optimization`.
+#'   Zero-mass singleton tasks stay unbuffered.
+#'
+#'   With `matching_control`, choose `candidate_mode = "auto"` (default),
+#'   `"exhaustive"` or `"budgeted"`. Equal-mass singleton assignment
+#'   retains dense costs for up to `assignment_rows` positive tasks
+#'   (default and maximum 2,000, zero forces coordinate search). Otherwise,
+#'   automatic search shortlists guards if the implicit population exceeds
+#'   `candidate_entries` or two full passes exceed `coordinate_work`.
+#'   Exhaustive search scores every feasible guard in each active visit.
+#'   Budgeted mode requests coordinate search with at most `candidate_budget`
+#'   vectors per visit (default 128, minimum three). Both endpoints and the
+#'   incumbent are retained. The shortlist combines ranks, transformed lags,
+#'   deployment quantiles, large gaps and local refinement.
+#'   All strategies score against the entire supplied deployment population.
+#'
+#'   `candidate_entries` limits the active split's candidate table (default
+#'   ten million task distances). Geometry, assignment matrices and output
+#'   memberships have separate memory costs. Increase the limit or reduce
+#'   the split size or budget if a single split needs more space.
+#'   `coordinate_work` (default 200 million) counts guard vectors scored
+#'   across visits. The planner reserves whole sweeps and requires enough
+#'   work for one pass. Search stops after `sweeps` passes (default eight),
+#'   when the remaining work cannot cover another pass, or when stationary.
+#'   A stationary shortlist can miss improvements outside it. Even exhaustive
+#'   coordinate search can stop at a local optimum.
+#'
+#'   Inspect `diagnostics$buffered_loo$optimization` for `search`, `status`,
+#'   `subsampled`, `potential_candidates` (one pass including fixed tasks),
+#'   `evaluated_candidates` (scored vectors across visits), `completed_sweeps`
+#'   and `global_optimum`. Only linear assignment certifies a global optimum.
+
 #'
 #'   A log objective emphasizes shorter distances relative to longer ones
 #'   when distances span orders of magnitude. Radii, realized distances and
@@ -138,7 +166,10 @@ buffered_loo_design <- function(data, coords = NULL, id = NULL, crs = NULL,
 #'   mismatch lower bound on both scales. This bound integrates the excess
 #'   of the deployment CDF over the unbuffered CDF. It can be unattainable
 #'   because training-size floors and discrete guard radii further constrain
-#'   the design. The gap above it is not generally optimizer error.
+#'   the design. The additional `envelope_m` and `envelope_transformed` bounds
+#'   also integrate the excess of the maximum-distance validation CDF over
+#'   the deployment CDF. The gap above either bound need not measure
+#'   optimization error.
 #'
 #'   Explicit `"quantile_closest"` uses seeded, shuffled weighted midpoint
 #'   quantiles and selects each closest attainable distance independently.
@@ -194,7 +225,9 @@ target_buffered_loo_design <- function(data, target, coords = NULL, id = NULL,
                                        include_unbuffered = TRUE,
                                        distance_transform = c("identity", "log1p"),
                                        distance_scale_m = 1000,
-                                       matching = c("distribution", "quantile_closest")) {
+                                       matching = c("distribution", "quantile_closest"),
+                                       matching_control = list()) {
+  limits <- buffer_matching_limits(matching_control)
   matching <- match.arg(matching)
   distance_transform <- match.arg(distance_transform)
   distance_scale_m <- buffer_distance_scale(distance_scale_m)
@@ -235,7 +268,7 @@ target_buffered_loo_design <- function(data, target, coords = NULL, id = NULL,
   settings$distance_scale_m <- distance_scale_m
   if (matching == "distribution") {
     with_design_seed(seed, NULL)
-    settings <- buffer_distribution_settings(settings, repetition)
+    settings <- buffer_distribution_settings(settings, repetition, limits)
     if (include_unbuffered) {
       settings$repetition <- repetition + 1L
       settings$target_buffered_repetitions <- repetition
@@ -243,7 +276,7 @@ target_buffered_loo_design <- function(data, target, coords = NULL, id = NULL,
       settings$unbuffered_repetition <- settings$repetition
     }
     planned <- plan_distribution_loo(registry, min_train, coincident, base_mass, repetition,
-      distribution$rows, metric, comparison, include_unbuffered)
+      distribution$rows, metric, comparison, include_unbuffered, limits)
     return(finish_buffered_loo(registry, predictors, planned, settings, base_mass, distribution))
   }
   if (repetition == 1L) {

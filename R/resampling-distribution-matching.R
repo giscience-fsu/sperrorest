@@ -33,183 +33,283 @@ buffer_rank_costs <- function(distance, rank, median, target, integral) {
   list(cost = pmin(l, r), index = ifelse(r < l, right, left))
 }
 
-# Solve one equal-mass task per assignment row. Row-specific offsets improve
-# conditioning without altering the optimal permutation.
-buffer_exact_assignment <- function(candidates, target) {
-  n <- length(candidates)
-  rank <- (0:n) / n
-  middle <- (seq_len(n) - 0.5) / n
-  median <- target$distance[findInterval(middle, target$cumulative) + 1L]
-  integral <- buffer_quantile_integral(target)
-  costs <- matrix(0, n, n)
-  indices <- matrix(0L, n, n)
-  for (i in seq_len(n)) {
-    row <- buffer_rank_costs(candidates[[i]][1L, ], rank, median, target, integral)
-    costs[i, ] <- row$cost - min(row$cost)
-    indices[i, ] <- row$index
+# Index empirical deployment mass once. Interpolate the integral J between
+# support points, extrapolating at unit slope after the last jump. The
+# constant interpolant for the inverse uses binary search even on R 4.1.
+buffer_target_primitive <- function(target) {
+  take <- !duplicated(target$distance, fromLast = TRUE)
+  x <- target$distance[take]
+  probability <- target$cumulative[take]
+  last <- x[length(x)]
+  # Remove rounded-away jumps from the inverse to keep probability knots unique.
+  positive <- !duplicated(c(0, probability))[-1L]
+  inverse <- stats::approxfun(c(0, probability[positive]), c(x[1L], x[positive]),
+    method = "constant", f = 1, rule = 2, ties = "ordered")
+  area <- c(0, cumsum(diff(x) * utils::head(probability, -1L)))
+  interpolate <- if (length(x) > 1L) {
+    stats::approxfun(x, area, rule = 2, ties = "ordered")
   }
-  assignment <- clue::solve_LSAP(costs)
-  indices[cbind(seq_len(n), as.integer(assignment))]
+  # Return the integral of the CDF on [0, point].
+  integral <- function(point) {
+    if (is.null(interpolate)) {
+      return(pmax(0, point - last))
+    }
+    interpolate(point) + pmax(0, point - last)
+  }
+  # The sign of p - F changes only once, at the generalized inverse.
+  absolute <- function(point, p, area_at_point = integral(point)) {
+    p <- pmax(0, pmin(1, p))
+    crossing <- inverse(p)
+    z <- pmin(point, crossing)
+    area_at_point - p * point + 2 * (p * z - integral(z))
+  }
+  list(quantile = inverse, cdf = buffer_step_lookup(x, probability),
+       absolute = absolute)
 }
 
-# Integrate the absolute CDF difference with the other splits held fixed.
-# Within each candidate column, order the group's positive-mass distances.
-# Each such distance adds a step to the validation CDF. Summing the changes in
-# the integral at those step locations gives scores up to a common constant.
+# Cache the sorted support in a constant interpolator. This avoids checking
+# the whole deployment vector for sortedness on each coordinate visit.
+buffer_step_lookup <- function(x, probability) {
+  if (length(x) == 1L) {
+    return(function(point) as.numeric(point >= x))
+  }
+  stats::approxfun(x, probability, method = "constant", yleft = 0, yright = 1,
+                    ties = "ordered")
+}
+
+# Evaluate all common guards of a split up to one shared additive constant.
+# Sort each column with its own masses because the test sites can change order.
+# For the other tasks, H_p at each jump corrects the integral to its left.
 buffer_group_costs <- function(candidates, mass, other, other_mass, target) {
+  if (is.null(target$absolute)) {
+    target <- buffer_target_primitive(target)
+  }
   keep <- mass > 0
+  if (!any(keep)) {
+    return(numeric(ncol(candidates)))
+  }
   candidates <- candidates[keep, , drop = FALSE]
   mass <- mass[keep]
-  cuts <- sort(unique(c(other[other_mass > 0], target$distance, range(candidates))))
-  view <- buffer_distance_cdf(other, other_mass)
-  gap <- if (length(view$distance)) {
-    buffer_cdf_at(view, cuts) * sum(other_mass) - buffer_cdf_at(target, cuts)
-  } else {
-    -buffer_cdf_at(target, cuts)
-  }
-  count <- nrow(candidates)
-  if (count > 1L) {
-    # Carry within-group masses along when candidate distances change order.
-    order_by_candidate <- vapply(seq_len(ncol(candidates)), function(i) {
-      order(candidates[, i], method = "radix")
-    }, integer(count))
-    at <- cbind(as.vector(order_by_candidate), rep(seq_len(ncol(candidates)), each = count))
-    points <- matrix(candidates[at], nrow = count)
-    weights <- matrix(mass[order_by_candidate], nrow = count)
-    after <- weights
-    for (i in 2:count) {
-      after[i, ] <- after[i - 1L, ] + weights[i, ]
+  k <- length(mass)
+  n <- ncol(candidates)
+  if (k > 1L) {
+    ordered <- order(rep(seq_len(n), each = k), as.vector(candidates), method = "radix")
+    weights <- matrix(mass[(ordered - 1L) %% k + 1L], k)
+    candidates <- matrix(candidates[ordered], k)
+    for (i in 2:k) {
+      weights[i, ] <- weights[i - 1L, ] + weights[i, ]
     }
-    # The final step is the same probability for every candidate.
-    after[count, ] <- sum(mass)
-    before <- rbind(0, utils::head(after, -1L))
+    weights[k, ] <- sum(mass)
+    before <- rbind(0, weights[-k, , drop = FALSE])
   } else {
-    points <- candidates
-    after <- matrix(mass, 1L, ncol(candidates))
-    before <- matrix(0, 1L, ncol(candidates))
+    weights <- matrix(mass, 1L, n)
+    before <- matrix(0, 1L, n)
   }
-  pos <- findInterval(as.vector(points), cuts)
-  width <- as.vector(points) - cuts[pos]
-  shifts <- sort(unique(c(before, after)))
-  score <- matrix(0, count, ncol(candidates))
-  for (p in shifts) {
-    selected <- which(before == p | after == p)
-    height <- abs(gap + p)
-    area <- c(0, cumsum(diff(cuts) * utils::head(height, -1L)))
-    change <- area[pos[selected]] + width[selected] * height[pos[selected]]
-    score[selected] <- score[selected] +
-      change * ((before[selected] == p) - (after[selected] == p))
+  active <- which(other_mass > 0)
+  sorted <- active[order(other[active], method = "radix")]
+  cuts <- other[sorted]
+  level <- c(0, cumsum(other_mass[sorted]))
+  points <- as.vector(candidates)
+  position <- findInterval(points, cuts) + 1L
+  score <- numeric(length(points))
+  # A shift is a possible mass prefix within this group. At each cut, the
+  # difference of consecutive H values joins adjacent primitives continuously.
+  for (shift in unique(c(before, weights))) {
+    idx <- which(before == shift | weights == shift)
+    if (!length(idx)) {
+      next
+    }
+    p <- level + shift
+    correction <- c(0, cumsum(target$absolute(cuts, utils::head(p, -1L)) -
+                              target$absolute(cuts, p[-1L])))
+    j <- position[idx]
+    value <- correction[j] + target$absolute(points[idx], p[j])
+    score[idx] <- score[idx] + value * ((before[idx] == shift) - (weights[idx] == shift))
   }
-  colSums(score)
+  colSums(matrix(score, k))
 }
 
-# Fixed limits keep default generation bounded even when users pool many
-# repetitions. The work budget charges an upper bound on the number of CDF
-# support entries integrated for each coordinate, before evaluating it.
-buffer_matching_limits <- function() {
-  list(assignment_rows = 2000L, candidate_entries = 1e7,
-       sweeps = 8L, coordinate_work = 2e8, tolerance = 64 * .Machine$double.eps)
+# Validate public controls independently of the size of the implicit search.
+# The assignment matrix has its own quadratic row limit.
+buffer_matching_limits <- function(control = list()) {
+  defaults <- list(candidate_mode = "auto", candidate_entries = 1e7, candidate_budget = 128L,
+                   assignment_rows = 2000L, sweeps = 8L, coordinate_work = 2e8)
+  if (!is.list(control) || is.object(control) || anyDuplicated(names(control)) ||
+      (length(control) && (is.null(names(control)) || !all(names(control) %in% names(defaults))))) {
+    stop("matching_control must be a named list of distinct supported settings.")
+  }
+  defaults[names(control)] <- control
+  mode <- defaults$candidate_mode
+  if (!is.character(mode) || length(mode) != 1L || !mode %in% c("auto", "exhaustive", "budgeted")) {
+    stop("candidate_mode must be auto, exhaustive or budgeted.")
+  }
+  for (key in setdiff(names(defaults), "candidate_mode")) {
+    x <- defaults[[key]]
+    minimum <- if (key == "candidate_budget") 3 else if (key == "assignment_rows") 0 else 1
+    maximum <- if (key == "assignment_rows") 2000 else .Machine$integer.max
+    if (!is.numeric(x) || is.object(x) || !is.null(dim(x)) || length(x) != 1L ||
+        !is.finite(x) || x < minimum || x > maximum || x != floor(x)) {
+      stop(key, " must be a whole number between ", minimum, " and ", maximum, ".")
+    }
+    defaults[[key]] <- as.integer(x)
+  }
+  defaults$strategy <- "hybrid"
+  defaults$tolerance <- 64 * .Machine$double.eps
+  defaults
 }
 
-# Visit splits in a canonical order within each repetition. Strict improvement
-# permits changing a threshold in either direction. A tolerance-level tie can
-# only move toward a larger training set without increasing the score.
-buffer_coordinate_descent <- function(candidates, masses, target, limits) {
-  mass <- unlist(masses, use.names = FALSE)
-  mass <- mass / sum(mass)
+# Work in complete canonical sweeps. Bound the effort for each split by the
+# number of candidate vectors inspected, including refinement probes.
+buffer_stream_descent <- function(population, masses, target, limits, budgeted) {
+  weights <- unlist(masses, use.names = FALSE)
+  weights <- weights / sum(weights)
   sizes <- lengths(masses)
-  rows <- split(seq_along(mass), rep(seq_along(sizes), sizes))
-  current <- unlist(lapply(candidates, function(x) x[, 1L]), use.names = FALSE)
+  rows <- split(seq_along(weights), rep(seq_along(sizes), sizes))
+  current <- population$minimum
   selected <- rep(1L, length(rows))
-  work <- 0
+  evaluated <- 0
+  sampled <- FALSE
   status <- "sweep_limit"
+  visits <- population$count
+  active <- vapply(masses, function(w) any(w > 0), logical(1))
+  visits[!active | visits == 1L] <- 0L
+  if (budgeted) {
+    visits <- pmin(visits, limits$candidate_budget)
+  }
+  sweep_cost <- sum(as.double(visits))
+  if (sweep_cost > limits$coordinate_work) {
+    stop("Insufficient coordinate_work for one complete sweep. Increase coordinate_work ",
+         "or use budgeted matching with a smaller candidate_budget.")
+  }
+  completed <- 0L
   for (iteration in seq_len(limits$sweeps)) {
+    if (evaluated + sweep_cost > limits$coordinate_work) {
+      status <- "work_limit"
+      break
+    }
     changed <- FALSE
-    for (i in seq_along(rows)) {
-      x <- candidates[[i]]
-      at <- rows[[i]]
-      positive <- mass[at] > 0
-      if (ncol(x) < 2L || !any(positive)) {
-        next
-      }
-      k <- sum(positive)
-      # With unequal masses there can be different cumulative masses across
-      # candidates. Bound their number by both subsets and candidate entries.
-      levels <- if (all(mass[at][positive] == mass[at][positive][1L])) {
-        k + 1
-      } else {
-        min(2^k, 2 + as.double(k) * ncol(x))
-      }
-      work <- work + levels * (length(mass) + length(target$distance) + 2)
-      if (work > limits$coordinate_work) {
-        return(list(index = selected, iterations = iteration, status = "work_limit"))
-      }
-      score <- buffer_group_costs(x, mass[at], current[-at], mass[-at], target)
+    for (i in which(visits > 0L)) {
+      path <- population$generate(i)
       old <- selected[i]
-      best <- which.min(score)
-      # Prefer the largest training set among numerically tied improvements,
-      # without allowing an increase from the current objective.
-      tied <- which(score <= score[best] + limits$tolerance & score <= score[old])
+      ranks <- if (visits[i] < population$count[i]) {
+        sampled <- TRUE
+        buffer_shortlist(path, old, visits[i], population$metric, target, limits$strategy)
+      } else {
+        seq_len(population$count[i])
+      }
+      at <- rows[[i]]
+      values <- population$metric(buffer_guard_values(path, ranks))
+      evaluated <- evaluated + length(ranks)
+      score <- buffer_group_costs(values, weights[at], current[-at], weights[-at], target)
+      incumbent <- score[match(old, ranks)]
+      tied <- which(score <= min(score) + limits$tolerance & score <= incumbent)
       best <- tied[1L]
-      if (score[best] < score[old] - limits$tolerance ||
-          (best < old && score[best] <= score[old])) {
-        selected[i] <- best
-        current[at] <- x[, best]
+      if (score[best] < incumbent - limits$tolerance ||
+          (ranks[best] < old && score[best] <= incumbent)) {
+        selected[i] <- ranks[best]
+        current[at] <- values[, best]
         changed <- TRUE
       }
     }
+    completed <- iteration
     if (!changed) {
-      status <- "coordinate_stationary"
+      status <- if (sampled) "shortlist_stationary" else "coordinate_stationary"
       break
     }
   }
-  list(index = selected, iterations = iteration, status = status)
+  list(index = selected, iterations = completed, completed_sweeps = completed,
+       status = status, evaluated_candidates = evaluated, subsampled = sampled,
+       method = "coordinate_descent", global_optimum = FALSE,
+       search = if (sampled) "budgeted_coordinate" else "exhaustive_coordinate")
 }
 
-# Select one candidate per split. Candidate columns are in decreasing training
-# size. Ignore zero-mass rows for the assignment and deduplicate equivalent
-# positive-mass distance vectors in coordinate descent.
-buffer_select_distribution <- function(distance, masses, target, metric, limits) {
-  scaled <- lapply(distance, metric)
-  positive <- target$mass > 0
-  target_distance <- metric(target$distance_m[positive])
-  scale <- max(1e-300, target_distance, vapply(scaled, max, numeric(1)))
-  scaled <- lapply(scaled, function(x) x / scale)
-  target_cdf <- buffer_distance_cdf(target_distance / scale, target$mass[positive])
-  singleton <- all(lengths(masses) == 1L)
-  weights <- unlist(masses, use.names = FALSE)
-  eligible <- if (singleton) which(weights > 0) else integer()
-  exact <- singleton && length(eligible) <= limits$assignment_rows &&
-    length(unique(weights[eligible])) == 1L
-  if (exact) {
-    selected <- rep(1L, length(distance))
-    # Transformed candidates can coincide to floating-point precision.
-    distinct <- lapply(scaled[eligible], function(x) which(!duplicated(x[1L, ])))
-    rows <- Map(function(x, j) x[, j, drop = FALSE], scaled[eligible], distinct)
-    solution <- buffer_exact_assignment(rows, target_cdf)
-    selected[eligible] <- vapply(seq_along(solution), function(i) {
-      distinct[[i]][solution[i]]
-    }, integer(1))
-    return(list(index = selected, method = "linear_assignment", global_optimum = TRUE,
-                iterations = 1L, status = "optimal", tolerance = limits$tolerance * scale))
+# Exact assignment needs just the dense cost matrix and the best rank
+# indices for each row. Candidate geometry is discarded after each row.
+buffer_stream_assignment <- function(population, eligible, target) {
+  n <- length(eligible)
+  rank <- (0:n) / n
+  middle <- (seq_len(n) - .5) / n
+  median <- target$distance[findInterval(middle, target$cumulative) + 1L]
+  integral <- buffer_quantile_integral(target)
+  cost <- matrix(0, n, n)
+  choices <- vector("list", n)
+  for (j in seq_len(n)) {
+    i <- eligible[j]
+    path <- population$generate(i)
+    values <- population$metric(buffer_guard_values(path, seq_len(population$count[i])))
+    distinct <- which(!duplicated(as.vector(values)))
+    row <- buffer_rank_costs(values[distinct], rank, median, target, integral)
+    cost[j, ] <- row$cost - min(row$cost)
+    choices[[j]] <- distinct[row$index]
   }
-  columns <- Map(function(x, m) {
-    if (any(m > 0)) which(!duplicated(x[m > 0, , drop = FALSE], MARGIN = 2L)) else 1L
-  }, scaled, masses)
-  unique_distances <- Map(function(x, j) x[, j, drop = FALSE], scaled, columns)
-  solved <- buffer_coordinate_descent(unique_distances, masses, target_cdf, limits)
-  solved$index <- vapply(seq_along(columns), function(i) columns[[i]][solved$index[i]], integer(1))
-  c(solved, list(method = "coordinate_descent", global_optimum = FALSE,
-                 tolerance = limits$tolerance * scale))
+  assignment <- as.integer(clue::solve_LSAP(cost))
+  selected <- rep(1L, length(population$count))
+  selected[eligible] <- vapply(seq_along(assignment), function(j) {
+    choices[[j]][assignment[j]]
+  }, integer(1))
+  list(index = selected, method = "linear_assignment", global_optimum = TRUE,
+       iterations = 1L, completed_sweeps = 0L, status = "optimal", subsampled = FALSE,
+       search = "global_assignment", evaluated_candidates = sum(as.double(population$count[eligible])))
+}
+
+# A geometry pass supplies the starting distances and the scale. Only the
+# active split needs space for candidate vectors, including any guard probes.
+buffer_select_distribution <- function(generate, masses, target, metric, limits) {
+  sizes <- lengths(masses)
+  minimum <- numeric(sum(sizes))
+  count <- integer(length(sizes))
+  offset <- 0L
+  maximum <- 0
+  for (i in seq_along(sizes)) {
+    path <- generate(i)
+    count[i] <- length(path$radius)
+    ends <- buffer_guard_values(path, unique(c(1L, count[i])))
+    minimum[offset + seq_len(sizes[i])] <- ends[, 1L]
+    maximum <- max(maximum, ends)
+    offset <- offset + sizes[i]
+  }
+  positive <- target$mass > 0
+  y <- metric(target$distance_m[positive])
+  scale <- max(1e-300, y, metric(maximum))
+  # Scale costs consistently across all coordinates and assignment rows.
+  normalize <- function(x) metric(x) / scale
+  deployment <- buffer_distance_cdf(y / scale, target$mass[positive])
+  weights <- unlist(masses, use.names = FALSE)
+  eligible <- which(weights > 0)
+  singleton <- all(sizes == 1L)
+  mode <- limits$candidate_mode
+  budgeted <- mode == "budgeted" || (mode == "auto" &&
+    (sum(as.double(sizes) * count) > limits$candidate_entries ||
+     sum(as.double(count)) * 2 > limits$coordinate_work))
+  exact <- singleton && length(eligible) <= limits$assignment_rows &&
+    length(unique(weights[eligible])) == 1L && mode != "budgeted"
+  needed <- if (exact || !budgeted) count else pmin(count, limits$candidate_budget)
+  if (any(as.double(sizes) * needed > limits$candidate_entries)) {
+    stop("One split exceeds candidate_entries. Increase the split workspace, ",
+         "reduce group size or use budgeted mode with a smaller candidate_budget.")
+  }
+  population <- list(generate = generate, minimum = normalize(minimum), count = count,
+                     metric = normalize)
+  solution <- if (exact) {
+    buffer_stream_assignment(population, eligible, deployment)
+  } else {
+    buffer_stream_descent(population, masses, buffer_target_primitive(deployment), limits, budgeted)
+  }
+  solution$potential_candidates <- sum(as.double(count))
+  solution$potential_entries <- sum(as.double(sizes) * count)
+  solution$peak_candidate_entries <- max(as.double(sizes) * needed)
+  solution$tolerance <- limits$tolerance * scale
+  solution
 }
 
 # Add the irreducible mismatch from insufficient short-distance mass. The
 # unbuffered CDF bounds all admissible buffered CDFs from above.
-buffer_mismatch_bound <- function(distance, mass, target, metric = identity) {
+buffer_mismatch_bound <- function(distance, mass, target, metric = identity, invert = FALSE) {
   a <- buffer_distance_cdf(metric(distance), mass)
   b <- buffer_distance_cdf(metric(target$distance_m), target$mass)
   cuts <- sort(unique(c(a$distance, b$distance)))
-  gap <- pmax(0, buffer_cdf_at(b, cuts) - buffer_cdf_at(a, cuts))
+  gap <- buffer_cdf_at(b, cuts) - buffer_cdf_at(a, cuts)
+  gap <- pmax(0, if (invert) -gap else gap)
   sum(diff(cuts) * utils::head(gap, -1L))
 }
 
@@ -222,6 +322,11 @@ buffer_matching_diagnostics <- function(settings, planned, baseline, realized, m
   metre <- buffer_wasserstein(realized, mass, target)
   bound <- buffer_mismatch_bound(baseline, mass, target, metric)
   optimization <- planned$optimization
+  if (!is.null(optimization)) {
+    optimization$envelope_m <- bound_m + buffer_mismatch_bound(planned$tasks$maximum_attainable_m, mass, target, invert = TRUE)
+    optimization$envelope_transformed <- bound + buffer_mismatch_bound(
+      planned$tasks$maximum_attainable_m, mass, target, metric, invert = TRUE)
+  }
   tolerance <- max(optimization$tolerance, 64 * .Machine$double.eps * max(before, after, bound))
   if (bound_m > metre + 64 * .Machine$double.eps * max(bound_m, metre) ||
       bound > after + tolerance || (!is.null(optimization) && after > before + tolerance)) {
@@ -232,7 +337,7 @@ buffer_matching_diagnostics <- function(settings, planned, baseline, realized, m
                          global_optimum = FALSE, status = "quantile_matching_complete")
   }
   c(list(matching = if (!identical(settings$matching, "distribution")) "quantile_closest" else "distribution",
-         baseline = before, final = after,
+         baseline = before, final = after, baseline_m = buffer_wasserstein(baseline, mass, target), final_m = metre,
          lower_bound_m = bound_m,
          lower_bound_transformed = bound,
          unit = if (settings$distance_transform == "identity") "m" else "1",

@@ -2,6 +2,13 @@
 
 # sperrorest 4.0.0.9000
 
+- Target-buffered LOO and LMO now stream attainable distances. Use
+  `matching_control` to choose exhaustive or budgeted coordinate search,
+  cap the active candidate table, or set sweep and assignment limits.
+  Large designs can exceed ten million pooled entries. Candidate selection
+  uses the complete deployment distribution. Diagnostics distinguish global
+  assignment from coordinate search and report the attainable-distance bound.
+
 - Target-buffered LOO and LMO now minimize pooled distance mismatch by default.
   Equal-mass singleton tasks use exact empirical Wasserstein assignment within
   the documented workspace limit. Grouped and unequal-mass tasks use bounded
