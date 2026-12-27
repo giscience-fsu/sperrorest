@@ -2,6 +2,12 @@
 
 # sperrorest 4.0.0.9000
 
+- Automatic pooled matching now checks the workspace for one active split
+  and the scoring budget for one sweep. Eligible singleton tasks still
+  take precedence for global assignment. Shortlists use guard ranks by
+  default. Set `matching_control = list(strategy = "hybrid")` for distance
+  and deployment-aware refinement. Diagnostics record the selection reason.
+
 - Target-buffered LOO and LMO now stream attainable distances. Use
   `matching_control` to choose exhaustive or budgeted coordinate search,
   cap the active candidate table, or set sweep and assignment limits.

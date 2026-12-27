@@ -66,7 +66,7 @@ report_validation_design <- function(design, declaration) {
     settings = c(report_numeric_settings(settings),
       report_fields(settings, c("target_buffered_repetitions", "include_unbuffered", "unbuffered_repetition", "distance_scale_m",
         "candidate_entries", "candidate_budget", "assignment_rows", "sweeps", "coordinate_work")),
-      report_fields(settings, c("method", "assignment", "matching", "optimizer_version", "candidate_mode",
+      report_fields(settings, c("method", "assignment", "matching", "optimizer_version", "candidate_mode", "strategy",
       "target_assignment", "distance_transform", "coincident", "effective", "status"))),
     state = if (identical(label, "Sampler-generated partitions")) "unknown" else "recorded")
 }

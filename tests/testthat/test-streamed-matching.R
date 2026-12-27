@@ -78,7 +78,9 @@ test_that("streamed and budgeted searches respect the pooled task population", {
       distance_transform = "log1p", distance_scale_m = 2)))
   }
   full <- design(list(candidate_mode = "exhaustive"))
-  settings <- list(candidate_entries = 30, candidate_budget = 7L, sweeps = 2L)
+  # Every split has at most ten guards. A table of 30 entries fits but
+  # 21 entries can hold only seven three-task vectors at once.
+  settings <- list(candidate_entries = 21, candidate_budget = 7L, sweeps = 2L)
   set.seed(41)
   saved <- .Random.seed
   a <- design(settings)
@@ -114,6 +116,31 @@ test_that("streamed and budgeted searches respect the pooled task population", {
   expect_gt(opt$potential_entries, settings$candidate_entries)
   expect_lte(opt$peak_candidate_entries, settings$candidate_entries)
   expect_identical(full$diagnostics$buffered_lmo$optimization$search, "exhaustive_coordinate")
+  expect_identical(opt$selection_reason, "split_workspace")
+  expect_identical(opt$strategy, "rank")
+  hybrid <- design(c(settings, list(strategy = "hybrid")))
+  h <- hybrid$diagnostics$buffered_lmo
+  expect_identical(h$optimization$strategy, "hybrid")
+  expect_equal(h$optimization$final_m, stream_reference(h$tasks$realized_m, h$tasks$base_mass, t))
+  expect_error(design(list(strategy = "unknown")), "strategy")
+  # The entire implicit design is larger than one split's workspace. One
+  # exhaustive sweep still fits even though a second would exceed the limit.
+  ref <- full$diagnostics$buffered_lmo$optimization
+  work <- ref$potential_candidates
+  automatic <- design(list(candidate_entries = ref$peak_candidate_entries,
+                           coordinate_work = work))
+  rec <- automatic$diagnostics$buffered_lmo$optimization
+  expect_gt(rec$potential_entries, ref$peak_candidate_entries)
+  expect_identical(rec$selection_reason, "full_sweep_fits")
+  expect_identical(rec$search, "exhaustive_coordinate")
+  expect_false(rec$subsampled)
+  expect_equal(rec$completed_sweeps, 1)
+  expect_equal(rec$evaluated_candidates, work)
+  short <- design(list(coordinate_work = 80))
+  rec <- short$diagnostics$buffered_lmo$optimization
+  expect_identical(rec$selection_reason, "coordinate_work")
+  expect_identical(rec$search, "budgeted_coordinate")
+  expect_lte(rec$evaluated_candidates, 80)
   limited <- design(c(settings, list(coordinate_work = 112)))
   expect_equal(limited$diagnostics$buffered_lmo$optimization$completed_sweeps, 1)
   expect_error(design(list(coordinate_work = 1)), "complete sweep")
@@ -135,6 +162,13 @@ test_that("budgeted LOO pools ordinary tasks, shortlists ties and retains zero-m
   b <- do.call(target_buffered_loo_design, c(args, list(matching_control = list(
     candidate_mode = "budgeted", candidate_budget = 3L))))
   expect_identical(a$diagnostics$buffered_loo$optimization$search, "global_assignment")
+  # Coordinate work does not constrain assignment. The fixed ordinary
+  # repetition contributes to the objective but has no choice of guard.
+  exact <- do.call(target_buffered_loo_design, c(args, list(matching_control = list(
+    candidate_entries = 10L, coordinate_work = 1L))))
+  expect_identical(exact$diagnostics$buffered_loo$optimization$selection_reason, "assignment_eligible")
+  expect_equal(exact$diagnostics$buffered_loo$tasks$realized_m, a$diagnostics$buffered_loo$tasks$realized_m)
+  expect_identical(exact$splits$n_train, a$splits$n_train)
   expect_identical(b$diagnostics$buffered_loo$optimization$search, "budgeted_coordinate")
   expect_equal(b$diagnostics$buffered_loo$tasks$realized_m[41:42], c(0, 0))
   expect_equal(b$splits$n_train[41:60], rep(19L, 20L))

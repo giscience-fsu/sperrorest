@@ -235,8 +235,13 @@ For larger networks, the design can have millions of feasible guards.
 The default search generates candidates one split at a time. In
 `matching_control`, `candidate_entries` bounds the active table of task
 distances, while `candidate_budget` limits the number of guards scored per
-visit in budgeted mode. Both modes use every eligible deployment cell.
-Check `diagnostics$buffered_lmo$optimization` for the stopping reason.
+visit in budgeted mode. Automatic coordinate search examines every guard
+when each split fits and there is work for a complete sweep. Shortlists
+use evenly spaced ranks by default. Set `strategy = "hybrid"` in the
+control list to refine the grid using distances and deployment mass.
+Both strategies keep all deployment cells. Check `selection_reason` and
+`status` in `diagnostics$buffered_lmo$optimization` to see why the search
+was chosen and whether it stopped at a limit or found no further improvement.
 A complete search within each group can still miss a better combination
 of guards across groups.
 

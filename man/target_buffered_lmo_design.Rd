@@ -134,8 +134,14 @@ Each group shares one training set. By default, evaluate changes
 to each feasible common radius by their effect on the pooled, mass-weighted
 Wasserstein distance across all groups and repetitions. The search starts
 unbuffered and can increase or decrease previously selected radii.
-Shortlists refine common thresholds using the attainable distances of
-individual group members. The objective uses their actual base masses.
+Automatic coordinate search examines every guard when the largest
+active split fits in memory and one sweep fits the work limit. Otherwise,
+\code{matching_control} uses \code{strategy = "rank"} for evenly spaced guard ranks
+or \code{strategy = "hybrid"} for refinement using attainable group distances
+and deployment mass. Both use the complete deployment distribution.
+The objective uses the actual task masses. Inspect
+\code{diagnostics$buffered_lmo$optimization} for the selection reason, strategy
+and stopping status. Stationarity refers only to the guards examined.
 It cannot worsen mismatch on the selected scale beyond numerical precision,
 but is generally heuristic. Singleton groups use the same assignment as
 \code{\link[=target_buffered_loo_design]{target_buffered_loo_design()}} when the populations are equivalent.

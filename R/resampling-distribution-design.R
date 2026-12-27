@@ -7,7 +7,7 @@
 buffer_distribution_settings <- function(settings, repetition, limits) {
   settings$matching <- "distribution"
   settings$method <- "minimum_pooled_wasserstein"
-  settings$optimizer_version <- "pooled-wasserstein-v2"
+  settings$optimizer_version <- "pooled-wasserstein-v3"
   settings$optimization_limits <- limits
   settings$seed <- settings$assignment <- NULL
   if (repetition > 1L) {
@@ -72,21 +72,34 @@ plan_distribution_buffers <- function(registry, groups, min_train, coincident, m
                    coincident, candidates_only = "path")
   }
   optimization <- buffer_select_distribution(generate, masses[split_order], target, metric, limits)
-  chosen <- optimization$index[order(split_order)][seq_along(folds)]
-  # Only the chosen guard is carried into membership reconstruction.
+  original <- order(split_order)[seq_along(folds)]
+  chosen <- optimization$index[original]
+  # Assignment retains ranks only. Revisit changed rows once for their
+  # physical distances. Descent already recorded these when scoring.
+  rows <- split(seq_along(optimization$first), rep(seq_along(split_order), lengths(masses[split_order])))
   extract <- function(i) {
-    path <- generate(i)
+    at <- rows[[i]]
     j <- optimization$index[i]
-    last <- length(path$radius)
-    at <- sort(unique(c(1L, j, last)))
-    d <- buffer_guard_values(path, at)
-    list(first = d[, 1L], last = d[, ncol(d)], chosen = d[, match(j, at)],
-         count = last, radius = path$radius[j])
+    if (optimization$global_optimum) {
+      if (j == 1L) {
+        distance <- optimization$first[at]
+        radius <- 0
+      } else {
+        path <- generate(i)
+        distance <- buffer_guard_values(path, j)[, 1L]
+        radius <- path$radius[j]
+      }
+    } else {
+      distance <- optimization$chosen[at]
+      radius <- optimization$radii[i]
+    }
+    list(first = optimization$first[at], last = optimization$last[at], chosen = distance,
+         count = optimization$counts[i], radius = radius)
   }
-  compact <- lapply(order(split_order)[seq_along(folds)], extract)
+  compact <- lapply(original, extract)
   candidates <- split(compact, rep(seq_along(groups), lengths(groups)))
   selected <- split(chosen, rep(seq_along(groups), lengths(groups)))
-  optimization$index <- NULL
+  optimization[c("index", "first", "last", "chosen", "radii", "counts")] <- NULL
   optimization$elapsed_seconds <- proc.time()[["elapsed"]] - start
   optimization$classification <- if (optimization$global_optimum) "exact" else "heuristic"
   optimization$converged <- optimization$status %in% c("optimal", "coordinate_stationary", "shortlist_stationary")

@@ -132,13 +132,16 @@ With \code{matching_control}, choose \code{candidate_mode = "auto"} (default),
 \code{"exhaustive"} or \code{"budgeted"}. Equal-mass singleton assignment
 retains dense costs for up to \code{assignment_rows} positive tasks
 (default and maximum 2,000, zero forces coordinate search). Otherwise,
-automatic search shortlists guards if the implicit population exceeds
-\code{candidate_entries} or two full passes exceed \code{coordinate_work}.
-Exhaustive search scores every feasible guard in each active visit.
+automatic mode scores every guard at each active split if the largest
+split table fits \code{candidate_entries} and one full sweep fits
+\code{coordinate_work}. Only one split needs workspace at a time.
+If either limit binds, automatic mode shortens candidate lists to fit.
 Budgeted mode requests coordinate search with at most \code{candidate_budget}
 vectors per visit (default 128, minimum three). Both endpoints and the
-incumbent are retained. The shortlist combines ranks, transformed lags,
-deployment quantiles, large gaps and local refinement.
+incumbent are retained. The default \code{strategy = "rank"} spaces guards by
+feasible rank. Use \code{strategy = "hybrid"} to also consider transformed
+distances, deployment quantiles, gaps and local refinement. The extra
+geometry work can cost more than scoring all guards.
 All strategies score against the entire supplied deployment population.
 
 \code{candidate_entries} limits the active split's candidate table (default
@@ -152,7 +155,11 @@ when the remaining work cannot cover another pass, or when stationary.
 A stationary shortlist can miss improvements outside it. Even exhaustive
 coordinate search can stop at a local optimum.
 
-Inspect \code{diagnostics$buffered_loo$optimization} for \code{search}, \code{status},
+Inspect \code{diagnostics$buffered_loo$optimization} for \code{search},
+\code{selection_reason} (assignment eligibility, explicit mode, a binding
+limit or room for a full sweep), \code{strategy} (none if all guards scored),
+\code{status} (optimal assignment, coordinate or shortlist stationarity,
+work limit or sweep limit),
 \code{subsampled}, \code{potential_candidates} (one pass including fixed tasks),
 \code{evaluated_candidates} (scored vectors across visits), \code{completed_sweeps}
 and \code{global_optimum}. Only linear assignment certifies a global optimum.

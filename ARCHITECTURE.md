@@ -227,9 +227,18 @@ distances at requested ranks. Deployment CDF integrals are indexed once,
 so coordinate scores depend on the other validation tasks and binary
 lookups on the complete deployment support. Equal-mass singleton splits within the
 assignment limit use integrated empirical rank costs and linear assignment.
-Other designs use bounded coordinate descent over whole splits. A shortlist
-limits the number of guard vectors scored per visit on large designs. Only the
-chosen memberships are reconstructed. Target-buffered LOO appends one fixed
+For coordinate descent, compare each active split's distance table with
+`candidate_entries` and the cost of one complete sweep with `coordinate_work`.
+A large sum of table sizes across splits consumes no shared workspace.
+When either limit binds, automatic search scores a shortlist. Rank spacing
+is cheap. Hybrid refinement uses group distances and deployment mass at
+additional cost. Both retain endpoints and the current guard and score the
+entire deployment distribution. A stable shortlist may miss a better guard.
+A stable exhaustive sweep rules out single-coordinate improvements within
+tolerance. Only assignment certifies a global solution. A work or sweep
+limit can interrupt convergence. Store the selected distances in metres
+alongside the scaled objective so reconstruction need not enumerate guards
+again. Target-buffered LOO appends one fixed
 ordinary LOO repetition by default and includes it in the pooled objective.
 The ordinary folds exclude only the held-out observation, so coincident sites
 can remain in training. Each fold has its own occurrence keys. The explicit

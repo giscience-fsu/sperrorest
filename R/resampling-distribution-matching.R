@@ -132,7 +132,7 @@ buffer_group_costs <- function(candidates, mass, other, other_mass, target) {
 # Validate public controls independently of the size of the implicit search.
 # The assignment matrix has its own quadratic row limit.
 buffer_matching_limits <- function(control = list()) {
-  defaults <- list(candidate_mode = "auto", candidate_entries = 1e7, candidate_budget = 128L,
+  defaults <- list(candidate_mode = "auto", strategy = "rank", candidate_entries = 1e7, candidate_budget = 128L,
                    assignment_rows = 2000L, sweeps = 8L, coordinate_work = 2e8)
   if (!is.list(control) || is.object(control) || anyDuplicated(names(control)) ||
       (length(control) && (is.null(names(control)) || !all(names(control) %in% names(defaults))))) {
@@ -143,7 +143,11 @@ buffer_matching_limits <- function(control = list()) {
   if (!is.character(mode) || length(mode) != 1L || !mode %in% c("auto", "exhaustive", "budgeted")) {
     stop("candidate_mode must be auto, exhaustive or budgeted.")
   }
-  for (key in setdiff(names(defaults), "candidate_mode")) {
+  strategy <- defaults$strategy
+  if (!is.character(strategy) || length(strategy) != 1L || !strategy %in% c("rank", "hybrid")) {
+    stop("strategy must be rank or hybrid.")
+  }
+  for (key in setdiff(names(defaults), c("candidate_mode", "strategy"))) {
     x <- defaults[[key]]
     minimum <- if (key == "candidate_budget") 3 else if (key == "assignment_rows") 0 else 1
     maximum <- if (key == "assignment_rows") 2000 else .Machine$integer.max
@@ -153,14 +157,13 @@ buffer_matching_limits <- function(control = list()) {
     }
     defaults[[key]] <- as.integer(x)
   }
-  defaults$strategy <- "hybrid"
   defaults$tolerance <- 64 * .Machine$double.eps
   defaults
 }
 
 # Work in complete canonical sweeps. Bound the effort for each split by the
 # number of candidate vectors inspected, including refinement probes.
-buffer_stream_descent <- function(population, masses, target, limits, budgeted) {
+buffer_stream_descent <- function(population, masses, target, limits) {
   weights <- unlist(masses, use.names = FALSE)
   weights <- weights / sum(weights)
   sizes <- lengths(masses)
@@ -170,12 +173,10 @@ buffer_stream_descent <- function(population, masses, target, limits, budgeted) 
   evaluated <- 0
   sampled <- FALSE
   status <- "sweep_limit"
-  visits <- population$count
-  active <- vapply(masses, function(w) any(w > 0), logical(1))
-  visits[!active | visits == 1L] <- 0L
-  if (budgeted) {
-    visits <- pmin(visits, limits$candidate_budget)
-  }
+  visits <- population$visits
+  active <- which(visits > 0L)
+  radii <- numeric(length(visits))
+  chosen <- population$first
   sweep_cost <- sum(as.double(visits))
   if (sweep_cost > limits$coordinate_work) {
     stop("Insufficient coordinate_work for one complete sweep. Increase coordinate_work ",
@@ -188,7 +189,7 @@ buffer_stream_descent <- function(population, masses, target, limits, budgeted) 
       break
     }
     changed <- FALSE
-    for (i in which(visits > 0L)) {
+    for (i in active) {
       path <- population$generate(i)
       old <- selected[i]
       ranks <- if (visits[i] < population$count[i]) {
@@ -198,7 +199,8 @@ buffer_stream_descent <- function(population, masses, target, limits, budgeted) 
         seq_len(population$count[i])
       }
       at <- rows[[i]]
-      values <- population$metric(buffer_guard_values(path, ranks))
+      distances <- buffer_guard_values(path, ranks)
+      values <- population$metric(distances)
       evaluated <- evaluated + length(ranks)
       score <- buffer_group_costs(values, weights[at], current[-at], weights[-at], target)
       incumbent <- score[match(old, ranks)]
@@ -208,6 +210,10 @@ buffer_stream_descent <- function(population, masses, target, limits, budgeted) 
           (ranks[best] < old && score[best] <= incumbent)) {
         selected[i] <- ranks[best]
         current[at] <- values[, best]
+        # Keep just the winning column in metres to avoid re-sorting the
+        # geometry after descent or inverting the transformed objective.
+        chosen[at] <- distances[, best]
+        radii[i] <- path$radius[selected[i]]
         changed <- TRUE
       }
     }
@@ -217,7 +223,7 @@ buffer_stream_descent <- function(population, masses, target, limits, budgeted) 
       break
     }
   }
-  list(index = selected, iterations = completed, completed_sweeps = completed,
+  list(index = selected, chosen = chosen, radii = radii, iterations = completed, completed_sweeps = completed,
        status = status, evaluated_candidates = evaluated, subsampled = sampled,
        method = "coordinate_descent", global_optimum = FALSE,
        search = if (sampled) "budgeted_coordinate" else "exhaustive_coordinate")
@@ -256,7 +262,7 @@ buffer_stream_assignment <- function(population, eligible, target) {
 # active split needs space for candidate vectors, including any guard probes.
 buffer_select_distribution <- function(generate, masses, target, metric, limits) {
   sizes <- lengths(masses)
-  minimum <- numeric(sum(sizes))
+  minimum <- upper <- numeric(sum(sizes))
   count <- integer(length(sizes))
   offset <- 0L
   maximum <- 0
@@ -265,6 +271,7 @@ buffer_select_distribution <- function(generate, masses, target, metric, limits)
     count[i] <- length(path$radius)
     ends <- buffer_guard_values(path, unique(c(1L, count[i])))
     minimum[offset + seq_len(sizes[i])] <- ends[, 1L]
+    upper[offset + seq_len(sizes[i])] <- ends[, ncol(ends)]
     maximum <- max(maximum, ends)
     offset <- offset + sizes[i]
   }
@@ -278,23 +285,56 @@ buffer_select_distribution <- function(generate, masses, target, metric, limits)
   eligible <- which(weights > 0)
   singleton <- all(sizes == 1L)
   mode <- limits$candidate_mode
-  budgeted <- mode == "budgeted" || (mode == "auto" &&
-    (sum(as.double(sizes) * count) > limits$candidate_entries ||
-     sum(as.double(count)) * 2 > limits$coordinate_work))
+  # Fixed guards and zero-mass groups require no coordinate scoring. The
+  # assignment solver has a separate row cap and consumes no sweep budget.
+  visits <- count
+  visits[count == 1L | !vapply(masses, function(w) any(w > 0), logical(1))] <- 0L
+  capacity <- floor(limits$candidate_entries / sizes)
+  fits <- all(visits <= capacity)
   exact <- singleton && length(eligible) <= limits$assignment_rows &&
-    length(unique(weights[eligible])) == 1L && mode != "budgeted"
-  needed <- if (exact || !budgeted) count else pmin(count, limits$candidate_budget)
+    length(unique(weights[eligible])) == 1L && mode != "budgeted" && fits
+  reason <- if (exact) {
+    "assignment_eligible"
+  } else if (mode != "auto") {
+    "explicit_mode"
+  } else if (!fits) {
+    "split_workspace"
+  } else if (sum(as.double(visits)) > limits$coordinate_work) {
+    "coordinate_work"
+  } else {
+    "full_sweep_fits"
+  }
+  budgeted <- mode == "budgeted" || reason %in% c("split_workspace", "coordinate_work")
+  if (budgeted) {
+    required <- pmin(visits, 3L)
+    if (any(required > capacity)) {
+      stop("Increase candidate_entries to hold both endpoints and the incumbent per active split.")
+    }
+    visits <- pmin(visits, limits$candidate_budget, capacity)
+    # Share scarce work evenly across active splits in automatic mode.
+    # An explicit budget remains a user choice, including the sweep check.
+    if (mode == "auto" && sum(as.double(visits)) > limits$coordinate_work) {
+      per_split <- floor(limits$coordinate_work / sum(visits > 0L))
+      visits <- pmin(visits, pmax(required, per_split))
+    }
+  }
+  needed <- if (exact) count else pmax(1L, visits)
   if (any(as.double(sizes) * needed > limits$candidate_entries)) {
-    stop("One split exceeds candidate_entries. Increase the split workspace, ",
-         "reduce group size or use budgeted mode with a smaller candidate_budget.")
+    stop("One split exceeds candidate_entries. Increase the split workspace or use auto mode.")
   }
   population <- list(generate = generate, minimum = normalize(minimum), count = count,
-                     metric = normalize)
+                     first = minimum, visits = visits, metric = normalize)
   solution <- if (exact) {
     buffer_stream_assignment(population, eligible, deployment)
   } else {
-    buffer_stream_descent(population, masses, buffer_target_primitive(deployment), limits, budgeted)
+    buffer_stream_descent(population, masses, buffer_target_primitive(deployment), limits)
   }
+  solution$selection_reason <- reason
+  solution$strategy <- if (solution$subsampled) limits$strategy else "none"
+  # Endpoints are needed for diagnostics even when no guard changes.
+  solution$first <- minimum
+  solution$last <- upper
+  solution$counts <- count
   solution$potential_candidates <- sum(as.double(count))
   solution$potential_entries <- sum(as.double(sizes) * count)
   solution$peak_candidate_entries <- max(as.double(sizes) * needed)

@@ -62,7 +62,13 @@ buffer_shortlist <- function(path, incumbent, budget, metric, target, strategy) 
   }
   rank_grid <- unique(as.integer(round(seq(1, count, length.out = budget))))
   if (strategy == "rank") {
-    return(buffer_interleave(list(rank_grid), count, incumbent, budget))
+    # The grid already spans both endpoints. Reserve the incumbent's slot
+    # by dropping the last interior rank only when the grid misses it.
+    if (!incumbent %in% rank_grid) {
+      rank_grid[budget - 1L] <- incumbent
+      rank_grid <- sort.int(rank_grid, method = "radix")
+    }
+    return(rank_grid)
   }
   width <- max(2L, floor(budget / 5))
   anchor <- target$quantile(seq(0, 1, length.out = width))
