@@ -2,6 +2,10 @@
 
 # sperrorest 4.0.0.9000
 
+- `partition_disc()` and `partition_loo()` now handle tibble coordinates
+  consistently with data frames. Thanks to Mark Colley (@M-Colley) for
+  the fix and regression test (issue #74, PR #76).
+
 - Reproducibility reports and archive exports now identify CAST NNDM and
   kNNDM from the recorded method, distinguish random CV fallback and
   retain the effective settings. Saved predictions can be reassessed
