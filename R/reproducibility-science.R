@@ -44,9 +44,19 @@ report_validation_design <- function(design, declaration) {
                          "target_sampling", "backend_distance", "status")]
     same <- identical(cast$generation_id, design_fingerprint("cast-generation",
       descriptor_payload(list(design$identity$design_id, cast$target$distribution_id, signature))))
-    label <- if (same) switch(cast$effective, kNNDM = "kNNDM", knndm = "kNNDM", NNDM = "NNDM",
-                               nndm = "NNDM", cv = "Random k-fold cross-validation",
-                               paste("CAST", cast$effective)) else "CAST provenance unverified"
+    # The method records the requested algorithm. A recorded fallback instead
+    # describes random folds. Effective settings are a list, never a label.
+    label <- if (!same) {
+      "CAST provenance unverified"
+    } else if (identical(cast$status, "random_cv_fallback")) {
+      "Random k-fold cross-validation"
+    } else {
+      method <- switch(cast$method, knndm = "kNNDM", nndm = "NNDM", paste("CAST", cast$method))
+      switch(cast$status,
+        optimized = method,
+        backend_returned = paste(method, "(backend-returned partitions)"),
+        paste(method, "(optimization unverified)"))
+    }
     settings <- if (same) signature[c("method", "effective", "seed", "status")]
   } else if (!is.null(sampler)) {
     label <- switch(sampler, random_cv = "Random k-fold cross-validation",
@@ -68,7 +78,7 @@ report_validation_design <- function(design, declaration) {
         "candidate_entries", "candidate_budget", "assignment_rows", "sweeps", "coordinate_work")),
       report_fields(settings, c("method", "assignment", "matching", "optimizer_version", "candidate_mode", "strategy",
       "target_assignment", "distance_transform", "coincident", "effective", "status"))),
-    state = if (identical(label, "Sampler-generated partitions")) "unknown" else "recorded")
+    state = if (label %in% c("Sampler-generated partitions", "CAST provenance unverified")) "unknown" else "recorded")
 }
 
 # Summarize supplied and effective training sizes and distinct ordered draws

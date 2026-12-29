@@ -164,3 +164,68 @@ test_that("CAST uses supplied ID remapping and diagnoses geographic distances in
   expect_equal(info$tasks$realized_m, rep(6371010 * pi / 180, 4))
   expect_equal(info$target$distance_m, rep(6371010 * pi / 360, 2))
 })
+
+test_that("CAST reports distinguish the requested method from the returned partitions", {
+  skip_if_not_installed("sf")
+  d <- cast_grid()
+  target <- cast_target(d)
+  # Hold the folds constant so the installed CAST version cannot decide
+  # which provenance cases get exercised. Use the real design constructor
+  # to sign each record, including the effective parameter list.
+  backend <- function(tpoints, predpoints, dist_space, k = 2L, min_train = .5) {
+    list(indx_train = list(9:16, 1:8), indx_test = list(1:8, 9:16), q = grouping)
+  }
+  testthat::local_mocked_bindings(load_cast_backend = function(method) {
+    list(fun = backend, version = version, space_argument = "dist_space")
+  })
+  version <- "1.0.3"
+  grouping <- 2L
+  n <- nndm_design(d, target, c("x", "y"), crs = 3857)
+  k <- knndm_design(d, target, c("x", "y"), crs = 3857)
+  version <- "2.0.0"
+  unknown <- knndm_design(d, target, c("x", "y"), crs = 3857)
+  grouping <- "random CV"
+  fallback <- knndm_design(d, target, c("x", "y"), crs = 3857)
+  for (design in list(n, k, unknown, fallback)) {
+    info <- report_validation_design(design, NULL)
+    cast <- design$provenance$recorded$cast
+    expect_identical(info$settings$method, cast$method)
+    expect_identical(info$settings$status, cast$status)
+    expect_identical(info$settings$effective, cast$effective)
+    expect_identical(info$settings$seed, cast$seed)
+  }
+  expect_identical(report_validation_design(n, NULL)$label, "NNDM (backend-returned partitions)")
+  expect_identical(report_validation_design(k, NULL)$label, "kNNDM")
+  expect_identical(report_validation_design(unknown, NULL)$label, "kNNDM (optimization unverified)")
+  expect_identical(report_validation_design(fallback, NULL)$label, "Random k-fold cross-validation")
+
+  # Altering even one setting invalidates the recorded generation fingerprint.
+  fallback$provenance$recorded$cast$effective$k <- 3L
+  stale <- report_validation_design(fallback, NULL)
+  expect_identical(stale$label, "CAST provenance unverified")
+  expect_identical(stale$state, "unknown")
+  expect_null(stale$settings)
+})
+
+test_that("a saved NNDM run supports reporting, export and reassessment without refitting", {
+  skip_if_not_installed("CAST", minimum_version = "1.0.3")
+  d <- cast_grid()
+  d$z <- d$x + d$y
+  plan <- nndm_design(d, cast_target(d, far = TRUE), c("x", "y"), crs = 3857,
+                      cast_args = list(min_train = .6))
+  model <- model_spec(function(data) mean(data$z), response = "z",
+    pred_fun = function(object, newdata) rep(object, nrow(newdata)))
+  run <- run_validation(plan, model, seed = 41L)
+  before <- estimate_performance(run, "mse")
+  testthat::local_mocked_bindings(execute_model_split = function(...) stop("unexpected fit"),
+                                 load_cast_backend = function(...) stop("unexpected resampling"))
+  saved <- unserialize(serialize(run, NULL))
+  info <- reproducibility_report(saved)$scientific$validation
+  expect_match(info$label, "^NNDM")
+  expect_identical(info$settings$effective, plan$provenance$recorded$cast$effective)
+  out <- export_validation(saved, tempfile(), assessment = before)
+  archive <- readRDS(file.path(out, "evidence.rds"))
+  expect_identical(archive$predictions, run$predictions)
+  after <- estimate_performance(archive$predictions$model, "mse", archive$weights)
+  expect_identical(after$estimates, before$models$model$estimates)
+})

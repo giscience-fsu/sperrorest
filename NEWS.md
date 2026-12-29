@@ -2,6 +2,11 @@
 
 # sperrorest 4.0.0.9000
 
+- Reproducibility reports and archive exports now identify CAST NNDM and
+  kNNDM from the recorded method, distinguish random CV fallback and
+  retain the effective settings. Saved predictions can be reassessed
+  without refitting.
+
 - Automatic pooled matching now checks the workspace for one active split
   and the scoring budget for one sweep. Eligible singleton tasks still
   take precedence for global assignment. Shortlists use guard ranks by

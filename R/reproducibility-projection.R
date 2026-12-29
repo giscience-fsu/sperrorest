@@ -63,7 +63,12 @@ scientific_report_projection <- function(report, run, weights, assessments, rese
   sources <- lapply(design$provenance$declared$data_sources, report_fields, fields = source_fields)
   response <- run$manifest$source$response
   crs <- registry$crs
-  crs <- if (!is.null(crs) && !is.na(crs)) list(epsg = crs$epsg, name = crs$Name)
+  # Reading a saved spatial run does not register sf's is.na and $ methods.
+  # Without sf, leave the display fields unknown rather than inspecting the
+  # underlying two-element list as a scalar.
+  crs <- if (!is.null(crs) && requireNamespace("sf", quietly = TRUE) && !is.na(crs)) {
+    list(epsg = crs$epsg, name = crs$Name)
+  }
   validation <- report_validation_design(design, research$design)
   validation$coverage <- report$coverage
   validation$coverage$available_cases <- vapply(run$predictions, function(collection) {
