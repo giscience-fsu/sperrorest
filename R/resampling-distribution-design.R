@@ -77,6 +77,7 @@ plan_distribution_buffers <- function(registry, groups, min_train, coincident, m
   # Assignment retains ranks only. Revisit changed rows once for their
   # physical distances. Descent already recorded these when scoring.
   rows <- split(seq_along(optimization$first), rep(seq_along(split_order), lengths(masses[split_order])))
+  # Return a compact split summary without retaining the sorted guard path.
   extract <- function(i) {
     at <- rows[[i]]
     j <- optimization$index[i]

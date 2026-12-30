@@ -2,6 +2,11 @@
 
 # sperrorest 4.0.0.9000
 
+- `model_spec_mlr3()` now accepts `learner_factory` and named `factory_args`.
+  Each outer fit builds its own learner, so nested tuning and feature
+  selection can run on multisession workers without transferring a live
+  learner. Transport errors now identify the offending model when possible.
+
 - `partition_disc()` and `partition_loo()` now handle tibble coordinates
   consistently with data frames. Thanks to Mark Colley (@M-Colley) for
   the fix and regression test (issue #74, PR #76).

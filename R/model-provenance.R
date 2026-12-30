@@ -79,6 +79,11 @@ model_spec_identity <- function(spec) {
   if (!is.null(operations$configuration)) {
     config <- operations$configuration(config)
   }
+  # Include visible factory syntax alongside its arguments. The callback
+  # itself stays opaque so captured bindings are still marked unverified.
+  if (!is.null(config[["learner_factory"]])) {
+    config$factory_syntax <- validation_callable_ids(list(factory = list(config$learner_factory)))
+  }
   canonical <- model_configuration(config)
   canonical$unverified <- unique(c(canonical$unverified, operations$unverified))
   adapter <- operations$identity

@@ -82,7 +82,7 @@ Find a module by the work it performs. The function inventory lists the current 
 - [adapter-execution.R](../R/adapter-execution.R#L7) — Run preparation, fit, prediction and optional result extraction in declared phases. Capture conditions and separate optional artifact failures from unusable predictions.
 - [adapter-mlr3-configuration.R](../R/adapter-mlr3-configuration.R#L9) — Validate and configure optional mlr3 learners and parameters before fitting.
 - [adapter-mlr3-import.R](../R/adapter-mlr3-import.R#L62) — Adapt mlr3 prediction and resampling result objects to the shared prediction import path.
-- [adapter-mlr3-specification.R](../R/adapter-mlr3-specification.R#L93) — Declare mlr3 learner settings through a model specification while keeping mlr3 an optional dependency.
+- [adapter-mlr3-specification.R](../R/adapter-mlr3-specification.R#L124) — Declare mlr3 learner settings through a model specification while keeping mlr3 an optional dependency.
 - [adapter-mlr3.R](../R/adapter-mlr3.R#L6) — Construct training-local mlr3 tasks and adapt fitted learners and predictions to the shared model execution path.
 - [adapter-native.R](../R/adapter-native.R#L10) — Call user-supplied training and prediction functions with their declared data representation and argument lists.
 - [adapter-tidymodels-import.R](../R/adapter-tidymodels-import.R#L96) — Adapt tidymodels resampling predictions and memberships to the shared prediction import path.

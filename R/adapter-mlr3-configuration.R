@@ -102,9 +102,33 @@ mlr3_learner_settings <- function(learner) {
   settings
 }
 
-# Replace the mutable learner object with its statistical configuration for
-# model specification identity.
+# Apply the same fitted-state, nested resampling and response checks to
+# declared prototypes and learners made in the execution process.
+mlr3_check_procedure <- function(learner, event_level) {
+  mlr3_check_learner(learner)
+  if (learner$task_type == "classif" && learner$predict_type == "prob" && is.null(event_level)) {
+    stop("Probability predictions require an explicit event_level.")
+  }
+  if (learner$task_type == "regr" && !is.null(event_level)) {
+    stop("An event label is only applicable to binary classification.")
+  }
+}
+
+# Include the tuning components whose versions affect inner resampling.
+mlr3_procedure_packages <- function(learner) {
+  tuning <- if (inherits(learner, "AutoTuner")) {
+    args <- mlr3_inner_args(learner)
+    c("bbotk", "paradox", args$measure$packages, learner$tuner$packages)
+  }
+  c("mlr3", learner$packages, tuning)
+}
+
+# Replace the mutable prototype with its settings for identity. A factory
+# has no prototype and must never be invoked while inspecting a declaration.
 mlr3_model_configuration <- function(config) {
+  if (!is.null(config$learner_factory)) {
+    return(config)
+  }
   mlr3_check_learner(config$learner)
   config$learner <- mlr3_learner_settings(config$learner)
   config

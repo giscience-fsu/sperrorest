@@ -89,7 +89,7 @@ fit_model <- function(spec, data, response = NULL, coords = NULL, id = NULL, crs
                       seed = NULL) {
   started <- Sys.time()
   executable <- if (inherits(spec, "sperrorest_mlr3_spec")) {
-    inherits(spec$learner, "Learner")
+    inherits(spec$learner, "Learner") || is.function(spec$learner_factory)
   } else {
     inherits(spec, "sperrorest_model_spec") && is.function(spec$model_fun) && is.function(spec$pred_fun)
   }

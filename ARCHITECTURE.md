@@ -364,8 +364,15 @@ predictive distribution parameters on the recorded response scale.
 ## Final fitting and external learners
 
 Native model specifications adapt ordinary R functions. The mlr3 adapter
-constructs tasks, clones the configured learners and maps backend rows to
-ordered occurrences. Native wrappers for caret or tidymodels can build
+constructs tasks and maps backend rows to ordered occurrences. It clones
+a registered or supplied learner, or calls the declared `learner_factory`
+under the fit stream. Only the callback and its declared arguments travel
+for a factory. Workers discover globals as for other callbacks. They check
+the constructed procedure and its declared package dependencies before
+forming the training task. Final fitting uses the same path. A factory's
+visible syntax and arguments enter its identity. Captured state remains
+unverified. Optional model and tuning objects pass a separate transport
+check after prediction. Native wrappers for caret or tidymodels can build
 and tune models inside the supplied outer-training data. Importing
 retained predictions from another ecosystem is a separate workflow.
 It establishes their alignment with the design and recognizes declared

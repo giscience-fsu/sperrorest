@@ -316,7 +316,7 @@ model_spec <- function(model_fun, model_args = list(), pred_fun = stats::predict
 model_spec_mlr3 <- function(learner, response, predictors = NULL, event_level = NULL,
                            fit_weights = NULL, prepare = NULL, prediction_metadata = NULL,
                            packages = character(), provenance = list(), seed = NULL,
-                           retain = character()) NULL
+                           retain = character(), learner_factory = NULL, factory_args = list()) NULL
 
 run_validation <- function(design, models, response = NULL, seed = NULL,
                            training_predictions = FALSE, common_random_numbers = FALSE,

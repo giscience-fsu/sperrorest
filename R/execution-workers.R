@@ -39,7 +39,7 @@ validation_worker_globals <- function(models) {
   }
   for (model in models) {
     scan(unclass(model)[c("model_fun", "pred_fun", "prepare", "preprocess", "fit_weights",
-                         "fit_evidence", "model_args", "pred_args")])
+                         "fit_evidence", "model_args", "pred_args", "learner_factory", "factory_args")])
   }
   list(values = globals, packages = setdiff(packages, "sperrorest"))
 }
@@ -82,7 +82,27 @@ validation_untransport <- function(bytes) {
 # a reusable worker-local state.
 validation_worker_payload <- function(plan, monitor = NULL) {
   globals <- validation_worker_globals(plan$models)
-  list(bytes = validation_transport(list(plan = plan, globals = globals$values)),
+  bytes <- tryCatch(validation_transport(list(plan = plan, globals = globals$values)),
+    error = function(e) {
+      # Inspect individual specifications only after a failed shared check.
+      # Keep the original error for references in the design or other inputs.
+      for (key in names(plan$models)) {
+        model <- plan$models[key]
+        problem <- tryCatch({
+          validation_transport(list(model, validation_worker_globals(model)$values))
+          NULL
+        }, error = identity)
+        if (inherits(problem, "error")) {
+          hint <- if (inherits(model[[1L]], "sperrorest_mlr3_spec") &&
+              is.null(model[[1L]]$learner_factory)) {
+            " For a nonportable mlr3 learner, use learner_factory to construct it in each fit."
+          }
+          stop("Cannot transport model '", key, "' or its globals: ", conditionMessage(problem), hint)
+        }
+      }
+      stop(e)
+    })
+  list(bytes = bytes,
        packages = globals$packages, token = tempfile("sperrorest-worker-context-"),
        manifest_id = plan$manifest$id, source = validation_worker_source(), monitor = monitor)
 }

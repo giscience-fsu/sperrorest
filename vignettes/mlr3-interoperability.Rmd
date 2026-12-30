@@ -60,17 +60,32 @@ outside feature selection and tuning. Their predictions evaluate the
 complete procedure.
 :::
 
+Use a function to describe the procedure before starting the workers.
+Each fit constructs its own graph and its own uninstantiated inner CV.
+This also avoids sending the AutoTuner's mutable parameter tables to a
+different R process.
+
 ```{r mlr3-learner, results='hide', message=FALSE}
-library(mlr3)
-library(mlr3pipelines)
-graph <- po("filter", filter = mlr3filters::flt("correlation"), filter.nfeat = 2L) %>>%
-  lrn("regr.rpart", cp = 0, xval = 0L, maxdepth = paradox::to_tune(2L, 4L))
-learner <- mlr3tuning::auto_tuner(
-  tuner = mlr3tuning::tnr("grid_search", resolution = 2L),
-  learner = GraphLearner$new(graph), resampling = rsmp("cv", folds = 3L),
-  measure = msr("regr.rmse"), terminator = mlr3tuning::trm("evals", n_evals = 2L))
-spec <- model_spec_mlr3(learner, response = "zinc", predictors = c("dist", "elev", "x"),
-  packages = "mlr3filters")
+make_tuner <- function(keep) {
+  screen <- mlr3pipelines::po(
+    "filter", filter = mlr3filters::flt("correlation"), filter.nfeat = keep
+  )
+  tree <- mlr3::lrn("regr.rpart", cp = 0, xval = 0L,
+    maxdepth = paradox::to_tune(2L, 4L))
+  graph <- mlr3pipelines::`%>>%`(screen, tree)
+  mlr3tuning::auto_tuner(
+    tuner = mlr3tuning::tnr("grid_search", resolution = 2L),
+    learner = mlr3pipelines::GraphLearner$new(graph),
+    resampling = mlr3::rsmp("cv", folds = 3L),
+    measure = mlr3::msr("regr.rmse"),
+    terminator = mlr3tuning::trm("evals", n_evals = 2L))
+}
+spec <- model_spec_mlr3(
+  response = "zinc", predictors = c("dist", "elev", "x"),
+  learner_factory = make_tuner, factory_args = list(keep = 2L),
+  packages = c("mlr3pipelines", "mlr3filters", "mlr3tuning", "paradox",
+               "bbotk", "mlr3measures", "rpart")
+)
 ```
 
 The filter is a supervised preprocessing operation: its correlation ranking uses the current training responses. Keeping it inside the graph is therefore essential. `auto_tuner()` handles the candidate evaluation and final refit, while `model_spec_mlr3()` tells sperrorest which response and predictors the learner receives. No separate fitting or feature-screening step on the full dataset is needed.
@@ -85,8 +100,23 @@ design <- validation_design(meuse, c("x", "y"), id = "site", crs = 28992,
   smp_fun = partition_kmeans, smp_args = list(nfold = 3L, seed1 = 41L))
 ```
 
+Give the outer spatial splits to two independent R processes. Keep the
+inner grid search and three-fold CV sequential in each worker. The tree
+uses a single thread. For a multithreaded learner, also set its thread
+count to one. If you parallelize inner tuning instead, run the outer
+splits sequentially. Restore the caller's plan even if a split fails.
+
 ```{r validation, results='hide', message=FALSE}
-run <- run_validation(design, spec, seed = 41L)
+validate_blocks <- function(design, spec) {
+  previous <- future::plan(list(
+    future::tweak(future::multisession, workers = 2L),
+    future::sequential
+  ))
+  on.exit(future::plan(previous), add = TRUE)
+  run_validation(design, spec, seed = 41L, execution = list(backend = "future"))
+}
+run <- validate_blocks(design, spec)
+stopifnot(!length(run$scheduling$failures), all(run$predictions$model$coverage$available))
 score <- estimate_performance(run, "rmse")
 held_out <- prediction_table(run)$tasks
 ```
@@ -112,6 +142,20 @@ choice and the outer performance estimate [@Schratz2019].
 
 For fitting options see the [mlr3 book](https://mlr3book.mlr-org.com/).
 For existing external predictions see `?import_mlr3`.
+
+For a custom procedure, define the factory at the top level. Use
+namespace-qualified calls and pass portable settings in `factory_args`.
+Declare the required packages so the parent and workers can compare
+versions. A helper's enclosing environment may contain a live raster,
+connection or previously built learner even if the body never uses it.
+Such a reference can prevent the entire plan from reaching the workers.
+
+The recorded configuration covers the function's visible syntax and
+arguments. It cannot verify changing globals or custom implementations.
+Record those separately for replay. If you request a fitted learner or
+tuning instance, inspect `run$scheduling$artifact_errors` as well. A
+worker can return valid predictions even when an optional fitted object
+cannot be transferred.
 
 ## From validation to final fitting
 

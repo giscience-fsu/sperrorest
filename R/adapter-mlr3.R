@@ -63,8 +63,21 @@ mlr3_make_task <- function(data, backend, response, event, role, weights = NULL,
 # tuning never carry across splits.
 mlr3_fit_input <- function(spec, view, weights) {
   require_mlr3()
-  learner <- spec$learner$clone(deep = TRUE)
-  mlr3_check_learner(learner)
+  learner <- if (is.null(spec$learner_factory)) {
+    copy <- spec$learner$clone(deep = TRUE)
+    mlr3_check_learner(copy)
+    copy
+  } else {
+    # This phase runs under the assigned fit stream, before any task exists.
+    # Only declared constants enter the factory, including for final fitting.
+    fresh <- do.call(spec$learner_factory, spec$factory_args, quote = TRUE, envir = baseenv())
+    mlr3_check_procedure(fresh, spec$event_level)
+    absent <- setdiff(mlr3_procedure_packages(fresh), spec$packages)
+    if (length(absent)) {
+      stop("Declare the factory learner dependencies in packages: ", paste(absent, collapse = ", "))
+    }
+    fresh
+  }
   data <- model_fitting_data(spec, view)
   truth <- data[[spec$response]]
   classes <- event <- NULL
@@ -122,6 +135,9 @@ mlr3_fit_input <- function(spec, view, weights) {
     zero_weight_rows = if (!is.null(weights)) sum(weights == 0),
     weight_role = if (!is.null(weights)) "verified weights_learner",
     row_mapping_id = design_fingerprint("mlr3-row-map", prediction_payload(list(rows, view$crs))))
+  if (!is.null(spec$learner_factory)) {
+    settings$factory_configuration <- model_realized_identity("mlr3-factory", mlr3_learner_settings(learner))
+  }
   list(data = data, snapshot = model_data_snapshot(data), learner = learner,
        task = task, backend = backend, settings = settings,
        learner_weights = if (!is.null(weights) && "diagnostics" %in% spec$retain) {
